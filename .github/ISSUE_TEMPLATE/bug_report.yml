@@ -1,0 +1,24 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Commands, and a small sample file if you can share one.
+  - type: input
+    id: version
+    attributes:
+      label: CONSTRUKT version / commit
+  - type: input
+    id: os
+    attributes:
+      label: OS and Rust version

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a format, query type, or capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: formats
+    attributes:
+      label: Formats or tools involved
+      description: e.g. GDSII, OASIS, LEF/DEF, Verilog, SPICE, KLayout, OpenROAD
