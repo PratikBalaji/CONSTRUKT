@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/PratikBalaji/CONSTRUKT/actions/workflows/ci.yml/badge.svg)](https://github.com/PratikBalaji/CONSTRUKT/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
+![Rust](https://img.shields.io/badge/rust-1.90%2B-orange.svg)
 ![Status](https://img.shields.io/badge/status-early%20development-yellow.svg)
 
 **Retrieval-augmented generation for chip design, built on native CAD data.**
@@ -39,7 +39,7 @@ Chips first:
 
 ## Status
 
-Early but real: the GDSII reader works and is tested against files from an independent tool. The geometry index and MCP server are next. Contributions and ideas are welcome.
+Early but real: the GDSII reader and the exact geometry index work, tested against files from an independent tool. The MCP server for AI agents is next. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
@@ -47,7 +47,7 @@ Early but real: the GDSII reader works and is tested against files from an indep
 | --- | --- |
 | `construkt-core` | Shared types: points, rects, layers, cells |
 | `construkt-gds` | GDSII reader and writer (OASIS planned) |
-| `construkt-index` | R-tree spatial index over layout geometry |
+| `construkt-index` | Hierarchy flattening and exact R-tree region queries |
 | `construkt-graph` | Connectivity graph from netlists and layout |
 | `construkt-cli` | `construkt` command line tool |
 
@@ -60,12 +60,21 @@ cargo test
 
 # Summarize any GDSII layout
 cargo run -p construkt-cli -- info crates/construkt-gds/tests/fixtures/gdstk_inverter.gds
+
+# Which shapes touch the point (1.5 µm, 4 µm)?
+cargo run -p construkt-cli -- query crates/construkt-gds/tests/fixtures/gdstk_inverter.gds --region 1.5,4,1.5,4
+```
+
+```text
+2 shape(s) in top cell TOP touch the region
+     66/20    polygon          (1.38, 2.72)..(1.84, 5.44)  TOP/INV#e1[3,1]
+     68/20    wire w=0.17      (1.38, 2.72)..(1.55, 5.44)  TOP/INV#e1[3,1]
 ```
 
 ## Roadmap
 
 1. ~~GDSII reader with hierarchy (cells, references, arrays)~~ ✅
-2. R-tree index with layer-aware region queries
+2. ~~R-tree index with layer-aware region queries~~ ✅
 3. Structural Verilog / SPICE netlist parser and connectivity graph
 4. Layout-to-netlist cross-references
 5. Embedding pipeline and hybrid retrieval (vector + spatial + graph)

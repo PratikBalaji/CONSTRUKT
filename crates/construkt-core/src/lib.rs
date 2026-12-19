@@ -51,6 +51,35 @@ impl Rect {
         self.max
     }
 
+    /// The smallest rectangle containing every point, or `None` if there are none.
+    #[must_use]
+    pub fn bounding<'a>(points: impl IntoIterator<Item = &'a Point>) -> Option<Self> {
+        let mut iter = points.into_iter();
+        let first = *iter.next()?;
+        let (min, max) = iter.fold((first, first), |(lo, hi), p| {
+            (
+                Point::new(lo.x.min(p.x), lo.y.min(p.y)),
+                Point::new(hi.x.max(p.x), hi.y.max(p.y)),
+            )
+        });
+        Some(Self { min, max })
+    }
+
+    /// Returns `true` if the point lies inside or on the edge of the rectangle.
+    #[must_use]
+    pub const fn contains_point(&self, p: Point) -> bool {
+        self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
+    }
+
+    /// Grows the rectangle by `margin` on every side (shrinks it if negative).
+    #[must_use]
+    pub const fn expand(&self, margin: i64) -> Self {
+        Self {
+            min: Point::new(self.min.x - margin, self.min.y - margin),
+            max: Point::new(self.max.x + margin, self.max.y + margin),
+        }
+    }
+
     /// Returns `true` if the two rectangles overlap or touch.
     #[must_use]
     pub const fn intersects(&self, other: &Rect) -> bool {
@@ -88,6 +117,25 @@ mod tests {
         let c = Rect::new(Point::new(20, 20), Point::new(30, 30));
         assert!(a.intersects(&b));
         assert!(!a.intersects(&c));
+    }
+
+    #[test]
+    fn bounding_box_of_points() {
+        let pts = [Point::new(3, -1), Point::new(-2, 4), Point::new(0, 0)];
+        let r = Rect::bounding(&pts).unwrap();
+        assert_eq!(r, Rect::new(Point::new(-2, -1), Point::new(3, 4)));
+        assert_eq!(Rect::bounding(&[]), None);
+    }
+
+    #[test]
+    fn contains_and_expand() {
+        let r = Rect::new(Point::new(0, 0), Point::new(10, 10));
+        assert!(r.contains_point(Point::new(10, 5)));
+        assert!(!r.contains_point(Point::new(11, 5)));
+        assert_eq!(
+            r.expand(2),
+            Rect::new(Point::new(-2, -2), Point::new(12, 12))
+        );
     }
 
     #[test]

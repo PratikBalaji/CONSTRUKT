@@ -61,6 +61,24 @@ It can also *write* GDSII. We mainly use that for testing: we write a design, re
 
 **In the code:** `construkt-index`.
 
+**Status: working.** Try it:
+
+```sh
+construkt query chip.gds --region 1.5,4,1.5,4 --layer 66/20
+```
+
+This asks: "which shapes on layer 66/20 touch the point (1.5 µm, 4 µm)?" Each answer lists the layer, what kind of shape it is, where it is, and its **instance path**, such as `TOP/INV#e1[3,1]`. You read that path like a street address: inside the top block `TOP`, follow its second placement (`#e1`, counting from zero) of the `INV` block, and take the copy in column 3, row 1 of that grid.
+
+How it gets there:
+
+1. **Unfold the design.** A chip reuses blocks: one memory bit might be stamped out a million times. The design file stores the block once, plus a list of "put a copy here, rotated like this." CONSTRUKT follows that list from the top down and works out where every copy of every shape really lands. It also catches broken designs, like a block that (through other blocks) contains itself.
+2. **File each shape on the map.** Each layer gets its own R-tree, so a question about one layer never wades through the others.
+3. **Answer with the map, then double-check.** The map quickly finds shapes whose *outline box* touches your region. An L-shaped piece of metal has a box that covers its empty corner, so CONSTRUKT then runs an exact test on the real shape and drops false matches. This exact check uses whole numbers only, so rounding can never flip an answer.
+
+Wires are handled exactly when they run horizontally or vertically, which is nearly all chip wiring. Diagonal wire pieces use a slightly generous box for now.
+
+**Known limits (for now):** the whole design is unfolded in memory, which is fine for blocks and small chips but not for a full modern chip (that needs a smarter, hierarchy-aware index, which is on the roadmap). The rarely used GDSII "absolute angle/magnification" flags are read but not yet applied.
+
 ## Step 4: Build the wiring diagram (connectivity graph)
 
 **What it does:** Records which parts are connected to which, using the netlist. Each component is a dot, and each wire (*net*) links the dots it touches. We also link each wire to the actual shapes that carry it in the layout.
@@ -105,4 +123,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Step 1 (reading GDSII) works today. Next up are the map (step 3) and a plug-in for AI agents (the MCP server), followed by the wiring diagram and the catalog. See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading GDSII) and 3 (the map) work today. Next up is a plug-in for AI agents (the MCP server), followed by the wiring diagram and the catalog. See the [roadmap in the main README](../README.md#roadmap).

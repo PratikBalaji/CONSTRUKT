@@ -270,13 +270,15 @@ impl Fields {
     }
 
     fn points(&self, at: u64) -> Result<Vec<Point>> {
-        if self.xy.is_empty() || self.xy.len() % 2 != 0 {
+        if self.xy.is_empty() || !self.xy.len().is_multiple_of(2) {
             return Err(Error::malformed(at, "element has missing or odd XY data"));
         }
         Ok(self
             .xy
-            .chunks_exact(2)
-            .map(|c| Point::new(i64::from(c[0]), i64::from(c[1])))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, y]| Point::new(i64::from(x), i64::from(y)))
             .collect())
     }
 

@@ -1,0 +1,132 @@
+//! Exact intersection tests on integer geometry.
+//!
+//! Everything here uses integer arithmetic (widened to `i128` where products
+//! appear), so results never depend on floating-point rounding.
+
+use construkt_core::{Point, Rect};
+
+/// Sign of the cross product `(b - a) × (c - a)`: positive if `c` is left of `a→b`.
+fn orientation(a: Point, b: Point, c: Point) -> i128 {
+    let (abx, aby) = (i128::from(b.x - a.x), i128::from(b.y - a.y));
+    let (acx, acy) = (i128::from(c.x - a.x), i128::from(c.y - a.y));
+    (abx * acy - aby * acx).signum()
+}
+
+fn on_segment(a: Point, b: Point, p: Point) -> bool {
+    p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y)
+}
+
+/// Do closed segments `p1p2` and `q1q2` share at least one point?
+pub(crate) fn segments_intersect(p1: Point, p2: Point, q1: Point, q2: Point) -> bool {
+    let d1 = orientation(q1, q2, p1);
+    let d2 = orientation(q1, q2, p2);
+    let d3 = orientation(p1, p2, q1);
+    let d4 = orientation(p1, p2, q2);
+    if d1 * d2 < 0 && d3 * d4 < 0 {
+        return true;
+    }
+    (d1 == 0 && on_segment(q1, q2, p1))
+        || (d2 == 0 && on_segment(q1, q2, p2))
+        || (d3 == 0 && on_segment(p1, p2, q1))
+        || (d4 == 0 && on_segment(p1, p2, q2))
+}
+
+/// Is `p` inside the polygon or on its boundary?
+pub(crate) fn polygon_contains(polygon: &[Point], p: Point) -> bool {
+    let n = polygon.len();
+    let mut winding = 0i32;
+    for i in 0..n {
+        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+        if orientation(a, b, p) == 0 && on_segment(a, b, p) {
+            return true;
+        }
+        if a.y <= p.y {
+            if b.y > p.y && orientation(a, b, p) > 0 {
+                winding += 1;
+            }
+        } else if b.y <= p.y && orientation(a, b, p) < 0 {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+fn rect_corners(r: &Rect) -> [Point; 4] {
+    let (lo, hi) = (r.min(), r.max());
+    [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
+}
+
+/// Does the closed polygon share at least one point with the closed rectangle?
+pub(crate) fn polygon_intersects_rect(polygon: &[Point], rect: &Rect) -> bool {
+    if polygon.is_empty() {
+        return false;
+    }
+    // A polygon vertex inside the rectangle, or the rectangle inside the polygon.
+    if polygon.iter().any(|&p| rect.contains_point(p)) || polygon_contains(polygon, rect.min()) {
+        return true;
+    }
+    // Otherwise they can only meet where edges cross.
+    let corners = rect_corners(rect);
+    let n = polygon.len();
+    (0..n).any(|i| {
+        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+        (0..4).any(|j| segments_intersect(a, b, corners[j], corners[(j + 1) % 4]))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pts(v: &[(i64, i64)]) -> Vec<Point> {
+        v.iter().map(|&(x, y)| Point::new(x, y)).collect()
+    }
+
+    fn rect(x0: i64, y0: i64, x1: i64, y1: i64) -> Rect {
+        Rect::new(Point::new(x0, y0), Point::new(x1, y1))
+    }
+
+    /// An L shape whose bounding box covers (5..10, 5..10), but the polygon does not.
+    fn l_shape() -> Vec<Point> {
+        pts(&[(0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10)])
+    }
+
+    #[test]
+    fn l_shape_notch_is_empty() {
+        let l = l_shape();
+        assert!(!polygon_intersects_rect(&l, &rect(5, 5, 9, 9)));
+        assert!(polygon_intersects_rect(&l, &rect(5, 3, 9, 9)));
+        assert!(
+            polygon_intersects_rect(&l, &rect(4, 4, 9, 9)),
+            "touching a corner counts"
+        );
+    }
+
+    #[test]
+    fn rect_inside_polygon() {
+        let big = pts(&[(0, 0), (100, 0), (100, 100), (0, 100)]);
+        assert!(polygon_intersects_rect(&big, &rect(40, 40, 60, 60)));
+    }
+
+    #[test]
+    fn edge_crossing_without_contained_vertices() {
+        // A thin diagonal sliver crossing a box with no vertex inside it.
+        let sliver = pts(&[(-10, -9), (20, 21), (20, 19), (-10, -11)]);
+        assert!(polygon_intersects_rect(&sliver, &rect(0, 0, 10, 10)));
+    }
+
+    #[test]
+    fn point_in_polygon_handles_boundary() {
+        let l = l_shape();
+        assert!(polygon_contains(&l, Point::new(2, 2)));
+        assert!(polygon_contains(&l, Point::new(4, 7)), "on an edge");
+        assert!(!polygon_contains(&l, Point::new(7, 7)));
+    }
+
+    #[test]
+    fn collinear_segments() {
+        let p = |x, y| Point::new(x, y);
+        assert!(segments_intersect(p(0, 0), p(10, 0), p(10, 0), p(20, 0)));
+        assert!(!segments_intersect(p(0, 0), p(9, 0), p(10, 0), p(20, 0)));
+    }
+}
