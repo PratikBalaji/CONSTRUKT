@@ -59,6 +59,19 @@ pub enum IndexError {
     },
     /// A cell places itself, directly or through other cells.
     Cycle(Vec<String>),
+    /// The flattened design is larger than the configured [`BuildLimits`].
+    LimitExceeded {
+        /// Which limit was hit.
+        limit: &'static str,
+        /// Its configured value.
+        max: u64,
+    },
+    /// A placed shape lands outside the supported coordinate range,
+    /// usually because of an extreme magnification.
+    CoordinateOutOfRange {
+        /// The cell containing the shape.
+        cell: String,
+    },
 }
 
 impl fmt::Display for IndexError {
@@ -69,11 +82,48 @@ impl fmt::Display for IndexError {
                 write!(f, "cell {parent:?} references missing cell {missing:?}")
             }
             Self::Cycle(path) => write!(f, "cell hierarchy loops: {}", path.join(" -> ")),
+            Self::LimitExceeded { limit, max } => {
+                write!(f, "design exceeds the {limit} limit of {max}")
+            }
+            Self::CoordinateOutOfRange { cell } => write!(
+                f,
+                "a shape in cell {cell:?} lands outside the supported coordinate range"
+            ),
         }
     }
 }
 
 impl std::error::Error for IndexError {}
+
+/// Safety limits for [`LayoutIndex::build_with_limits`].
+///
+/// A few hundred bytes of GDSII can describe billions of shapes (for example
+/// arrays of arrays of arrays). These limits make such files fail fast with
+/// [`IndexError::LimitExceeded`] instead of exhausting memory or time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildLimits {
+    /// Most shapes the flattened design may contain.
+    pub max_shapes: usize,
+    /// Most cell placements (counting each array element).
+    pub max_placements: usize,
+    /// Deepest allowed nesting of cells.
+    pub max_depth: usize,
+    /// Largest absolute coordinate or wire width, in database units, after placement.
+    pub max_coordinate: i64,
+}
+
+impl Default for BuildLimits {
+    /// Generous defaults: 20 million shapes, 5 million placements, 256 levels,
+    /// and coordinates within ±2^48 database units (about ±280 m at 1 nm).
+    fn default() -> Self {
+        Self {
+            max_shapes: 20_000_000,
+            max_placements: 5_000_000,
+            max_depth: 256,
+            max_coordinate: 1 << 48,
+        }
+    }
+}
 
 /// A shape in top-level coordinates.
 #[derive(Debug, Clone, PartialEq)]
@@ -184,10 +234,26 @@ impl LayoutIndex {
     /// Labels are indexed too, on their own layers, because they usually name
     /// pins and nets.
     ///
+    /// Uses the default [`BuildLimits`].
+    ///
     /// # Errors
     ///
-    /// Fails if `top` or a referenced cell does not exist, or if the hierarchy loops.
+    /// Fails if `top` or a referenced cell does not exist, if the hierarchy
+    /// loops, or if the design exceeds the default limits.
     pub fn build(library: &Library, top: &str) -> Result<Self, IndexError> {
+        Self::build_with_limits(library, top, BuildLimits::default())
+    }
+
+    /// Like [`LayoutIndex::build`], with explicit safety limits.
+    ///
+    /// # Errors
+    ///
+    /// As [`LayoutIndex::build`], checked against `limits`.
+    pub fn build_with_limits(
+        library: &Library,
+        top: &str,
+        limits: BuildLimits,
+    ) -> Result<Self, IndexError> {
         let by_name: HashMap<&str, usize> = library
             .cells
             .iter()
@@ -204,6 +270,7 @@ impl LayoutIndex {
             placements: Vec::new(),
             shapes: Vec::new(),
             stack: Vec::new(),
+            limits,
         };
         builder.place(root, None, None, Affine::IDENTITY)?;
 
@@ -328,6 +395,14 @@ struct Builder<'a> {
     shapes: Vec<Shape>,
     /// Cells currently being expanded, to detect loops.
     stack: Vec<usize>,
+    limits: BuildLimits,
+}
+
+fn exceeded(limit: &'static str, max: usize) -> IndexError {
+    IndexError::LimitExceeded {
+        limit,
+        max: u64::try_from(max).unwrap_or(u64::MAX),
+    }
 }
 
 impl Builder<'_> {
@@ -345,6 +420,12 @@ impl Builder<'_> {
                 .collect();
             path.push(self.library.cells[cell].name.clone());
             return Err(IndexError::Cycle(path));
+        }
+        if self.stack.len() >= self.limits.max_depth {
+            return Err(exceeded("nesting depth", self.limits.max_depth));
+        }
+        if self.placements.len() >= self.limits.max_placements {
+            return Err(exceeded("placement", self.limits.max_placements));
         }
         self.stack.push(cell);
 
@@ -367,6 +448,11 @@ impl Builder<'_> {
                 }
                 Element::Array(a) => {
                     let child = self.lookup(&source.name, &a.cell)?;
+                    // Refuse oversized arrays before expanding them.
+                    let count = usize::from(a.columns) * usize::from(a.rows);
+                    if self.placements.len() + count > self.limits.max_placements {
+                        return Err(exceeded("placement", self.limits.max_placements));
+                    }
                     let (col, row) = (a.column_pitch(), a.row_pitch());
                     for c in 0..a.columns {
                         for r in 0..a.rows {
@@ -386,9 +472,15 @@ impl Builder<'_> {
                     }
                 }
                 shape => {
-                    if let Some(shape) = place_shape(shape, &to_world, id, index) {
-                        self.shapes.push(shape);
+                    if self.shapes.len() >= self.limits.max_shapes {
+                        return Err(exceeded("shape", self.limits.max_shapes));
                     }
+                    let placed =
+                        place_shape(shape, &to_world, id, index, self.limits.max_coordinate)
+                            .ok_or_else(|| IndexError::CoordinateOutOfRange {
+                                cell: source.name.clone(),
+                            })?;
+                    self.shapes.push(placed);
                 }
             }
         }
@@ -408,12 +500,17 @@ impl Builder<'_> {
     }
 }
 
+/// Places one shape in world coordinates. Returns `None` if any coordinate
+/// or width would exceed `max_coordinate`, which also keeps all later integer
+/// arithmetic far from overflow.
 fn place_shape(
     element: &Element,
     to_world: &Affine,
     placement: PlacementId,
     index: usize,
+    max_coordinate: i64,
 ) -> Option<Shape> {
+    let in_range = |p: &Point| p.x.abs() <= max_coordinate && p.y.abs() <= max_coordinate;
     let (layer, geometry) = match element {
         Element::Boundary(b) => (
             b.layer,
@@ -430,6 +527,9 @@ fn place_shape(
         Element::Path(p) => {
             let points: Vec<Point> = p.points.iter().map(|&q| to_world.apply(q)).collect();
             let width = scaled_width(p.width, to_world);
+            if width > max_coordinate || !points.iter().all(in_range) {
+                return None;
+            }
             let segments = wire_segments(&points, width, p.end);
             (
                 p.layer,
@@ -449,6 +549,14 @@ fn place_shape(
         ),
         Element::Ref(_) | Element::Array(_) => return None,
     };
+    let fits = match &geometry {
+        Geometry::Polygon(points) => points.iter().all(in_range),
+        Geometry::Wire { .. } => true,
+        Geometry::Label { position, .. } => in_range(position),
+    };
+    if !fits {
+        return None;
+    }
     let bbox = match &geometry {
         Geometry::Polygon(points) => Rect::bounding(points)?,
         Geometry::Wire { segments, .. } => {

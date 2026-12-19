@@ -11,4 +11,3 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-construkt-core = { path = "../construkt-core" }
