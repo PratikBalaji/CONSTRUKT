@@ -6,6 +6,7 @@ members = [
     "crates/construkt-index",
     "crates/construkt-graph",
     "crates/construkt-cli",
+    "crates/construkt-mcp",
 ]
 
 [workspace.package]

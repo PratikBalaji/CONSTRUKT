@@ -316,6 +316,11 @@ impl LayoutIndex {
         hits
     }
 
+    /// Every indexed shape, in the order it was placed.
+    pub fn iter(&self) -> impl Iterator<Item = Hit<'_>> + '_ {
+        self.shapes.iter().map(|shape| self.hit(shape))
+    }
+
     fn hit<'a>(&'a self, shape: &'a Shape) -> Hit<'a> {
         let placement = &self.placements[shape.placement.0];
         Hit {
