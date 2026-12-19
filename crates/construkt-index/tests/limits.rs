@@ -1,7 +1,9 @@
 //! Safety limits: hostile or broken layouts must fail fast, not hang or exhaust memory.
 
 use construkt_core::{Layer, Point};
-use construkt_gds::{ArrayRef, Boundary, Cell, Element, Library, Reference, Transform, Units};
+use construkt_gds::{
+    ArrayRef, Boundary, Cell, Element, Library, Path, PathEnd, Reference, Transform, Units,
+};
 use construkt_index::{BuildLimits, IndexError, LayoutIndex};
 
 const M1: Layer = Layer {
@@ -134,6 +136,66 @@ fn extreme_magnification_is_rejected() {
         LayoutIndex::build(&lib, "TOP").unwrap_err(),
         IndexError::CoordinateOutOfRange {
             cell: "LEAF".to_owned()
+        }
+    );
+}
+
+#[test]
+fn extreme_magnification_of_negative_coordinates_is_rejected() {
+    // A coordinate that saturates to i64::MIN once used to overflow `abs`.
+    let below_origin = Element::Boundary(Boundary {
+        layer: M1,
+        points: vec![
+            Point::new(-10, -10),
+            Point::new(0, -10),
+            Point::new(0, 0),
+            Point::new(-10, 0),
+        ],
+    });
+    let lib = library(vec![
+        cell("LEAF", vec![below_origin]),
+        cell(
+            "TOP",
+            vec![Element::Ref(Reference {
+                cell: "LEAF".to_owned(),
+                origin: Point::new(0, 0),
+                transform: Transform {
+                    magnification: 1e300,
+                    ..Transform::IDENTITY
+                },
+            })],
+        ),
+    ]);
+    assert_eq!(
+        LayoutIndex::build(&lib, "TOP").unwrap_err(),
+        IndexError::CoordinateOutOfRange {
+            cell: "LEAF".to_owned()
+        }
+    );
+}
+
+#[test]
+fn huge_wire_end_extensions_are_rejected() {
+    let lib = library(vec![cell(
+        "TOP",
+        vec![Element::Path(Path {
+            layer: M1,
+            width: 10,
+            end: PathEnd::Custom {
+                begin: i32::MIN,
+                end: i32::MAX,
+            },
+            points: vec![Point::new(0, 0), Point::new(100, 0)],
+        })],
+    )]);
+    let limits = BuildLimits {
+        max_coordinate: 1 << 20,
+        ..BuildLimits::default()
+    };
+    assert_eq!(
+        LayoutIndex::build_with_limits(&lib, "TOP", limits).unwrap_err(),
+        IndexError::CoordinateOutOfRange {
+            cell: "TOP".to_owned()
         }
     );
 }

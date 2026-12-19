@@ -138,6 +138,10 @@ pub enum Geometry {
         width: i64,
         /// Covered area, one rectangle (or conservative box) per segment.
         segments: Vec<Rect>,
+        /// True for round-ended wires: each end is then capped by a half
+        /// disk of diameter `width` centered on the first and last point,
+        /// which `segments` does not include.
+        round_ends: bool,
     },
     /// A text label at a point.
     Label {
@@ -170,7 +174,19 @@ impl Shape {
         }
         match &self.geometry {
             Geometry::Polygon(points) => geometry::polygon_intersects_rect(points, region),
-            Geometry::Wire { segments, .. } => segments.iter().any(|s| s.intersects(region)),
+            Geometry::Wire {
+                points,
+                width,
+                segments,
+                round_ends,
+            } => {
+                segments.iter().any(|s| s.intersects(region))
+                    || (*round_ends
+                        && [points.first(), points.last()]
+                            .into_iter()
+                            .flatten()
+                            .any(|&c| geometry::disk_intersects_rect(c, *width, region)))
+            }
             Geometry::Label { position, .. } => region.contains_point(*position),
         }
     }
@@ -515,7 +531,10 @@ fn place_shape(
     index: usize,
     max_coordinate: i64,
 ) -> Option<Shape> {
-    let in_range = |p: &Point| p.x.abs() <= max_coordinate && p.y.abs() <= max_coordinate;
+    // `unsigned_abs` cannot overflow, unlike `abs` on `i64::MIN`, which a
+    // huge magnification can produce when a coordinate saturates.
+    let limit = max_coordinate.unsigned_abs();
+    let in_range = |p: &Point| p.x.unsigned_abs() <= limit && p.y.unsigned_abs() <= limit;
     let (layer, geometry) = match element {
         Element::Boundary(b) => (
             b.layer,
@@ -532,16 +551,24 @@ fn place_shape(
         Element::Path(p) => {
             let points: Vec<Point> = p.points.iter().map(|&q| to_world.apply(q)).collect();
             let width = scaled_width(p.width, to_world);
-            if width > max_coordinate || !points.iter().all(in_range) {
+            let end = scaled_end(p.end, to_world);
+            let ends_fit = match end {
+                WireEnd::Extend(begin, end) => {
+                    begin.unsigned_abs() <= limit && end.unsigned_abs() <= limit
+                }
+                WireEnd::Flush | WireEnd::Round | WireEnd::HalfWidth => true,
+            };
+            if width > max_coordinate || !ends_fit || !points.iter().all(in_range) {
                 return None;
             }
-            let segments = wire_segments(&points, width, p.end);
+            let segments = wire_segments(&points, width, end);
             (
                 p.layer,
                 Geometry::Wire {
                     points,
                     width,
                     segments,
+                    round_ends: end == WireEnd::Round,
                 },
             )
         }
@@ -564,8 +591,23 @@ fn place_shape(
     }
     let bbox = match &geometry {
         Geometry::Polygon(points) => Rect::bounding(points)?,
-        Geometry::Wire { segments, .. } => {
-            let corners: Vec<Point> = segments.iter().flat_map(|s| [s.min(), s.max()]).collect();
+        Geometry::Wire {
+            points,
+            width,
+            segments,
+            round_ends,
+        } => {
+            let mut corners: Vec<Point> =
+                segments.iter().flat_map(|s| [s.min(), s.max()]).collect();
+            if *round_ends {
+                // The caps' boxes. Rounding the radius down loses nothing,
+                // for the same reason as in `wire_segments`.
+                let caps = [points.first(), points.last()].into_iter().flatten();
+                corners.extend(caps.flat_map(|&c| {
+                    let cap = Rect::new(c, c).expand(width / 2);
+                    [cap.min(), cap.max()]
+                }));
+            }
             Rect::bounding(&corners)?
         }
         Geometry::Label { position, .. } => Rect::new(*position, *position),
@@ -585,24 +627,62 @@ fn scaled_width(width: i32, to_world: &Affine) -> i64 {
     if w < 0 {
         return -w;
     }
-    // Widths come from 32-bit values; the scaled result is far inside i64.
+    scaled_length(w, to_world)
+}
+
+/// A length in world units. Lengths come from 32-bit values; a huge
+/// magnification saturates the result, which the range checks then reject.
+fn scaled_length(length: i64, to_world: &Affine) -> i64 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let scaled = (w as f64 * to_world.scale()).round() as i64;
+    let scaled = (length as f64 * to_world.scale()).round() as i64;
     scaled
+}
+
+/// How a wire ends, in world units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WireEnd {
+    /// Ends exactly at the first and last point.
+    Flush,
+    /// Ends in a half disk (handled outside the segment rectangles).
+    Round,
+    /// Extends past the first and last point by half the width.
+    HalfWidth,
+    /// Extends past the first and last point by these lengths.
+    Extend(i64, i64),
+}
+
+/// The end style with any custom extensions scaled like the width, so a
+/// magnified cell's wires keep their shape.
+fn scaled_end(end: PathEnd, to_world: &Affine) -> WireEnd {
+    match end {
+        PathEnd::Flush => WireEnd::Flush,
+        PathEnd::Round => WireEnd::Round,
+        PathEnd::HalfWidth => WireEnd::HalfWidth,
+        PathEnd::Custom { begin, end } => WireEnd::Extend(
+            scaled_length(i64::from(begin), to_world),
+            scaled_length(i64::from(end), to_world),
+        ),
+    }
 }
 
 /// The rectangles a wire covers.
 ///
 /// Horizontal and vertical segments are exact: each is widened by half the
 /// width on both sides and extended at corners (GDSII joins are square) and at
-/// the ends according to the end style. Diagonal segments use a conservative
+/// the ends according to the end style. Round ends stop flush here; their
+/// half disks are tested separately. Diagonal segments use a conservative
 /// box widened by half the width.
-fn wire_segments(points: &[Point], width: i64, end: PathEnd) -> Vec<Rect> {
+///
+/// For an odd width the true edge lies half a unit beyond `width / 2`. Query
+/// regions have integer corners and touching counts as a hit, so a region
+/// reaches the true edge exactly when it reaches the rounded-down one: the
+/// rectangles answer queries exactly without half units.
+fn wire_segments(points: &[Point], width: i64, end: WireEnd) -> Vec<Rect> {
     let half = width / 2;
     let (begin_ext, end_ext) = match end {
-        PathEnd::Flush => (0, 0),
-        PathEnd::Round | PathEnd::HalfWidth => (half, half),
-        PathEnd::Custom { begin, end } => (i64::from(begin), i64::from(end)),
+        WireEnd::Flush | WireEnd::Round => (0, 0),
+        WireEnd::HalfWidth => (half, half),
+        WireEnd::Extend(begin, end) => (begin, end),
     };
     let last = points.len().saturating_sub(2);
     points
@@ -646,7 +726,7 @@ mod tests {
     #[test]
     fn flush_wire_ends_at_its_points_and_fills_corners() {
         let p = |x, y| Point::new(x, y);
-        let segs = wire_segments(&[p(0, 0), p(100, 0), p(100, 50)], 10, PathEnd::Flush);
+        let segs = wire_segments(&[p(0, 0), p(100, 0), p(100, 50)], 10, WireEnd::Flush);
         assert_eq!(segs[0], Rect::new(p(0, -5), p(105, 5)));
         assert_eq!(segs[1], Rect::new(p(95, -5), p(105, 50)));
     }
@@ -654,7 +734,7 @@ mod tests {
     #[test]
     fn half_width_ends_extend() {
         let p = |x, y| Point::new(x, y);
-        let segs = wire_segments(&[p(0, 0), p(0, 100)], 20, PathEnd::HalfWidth);
+        let segs = wire_segments(&[p(0, 0), p(0, 100)], 20, WireEnd::HalfWidth);
         assert_eq!(segs[0], Rect::new(p(-10, -10), p(10, 110)));
     }
 }
