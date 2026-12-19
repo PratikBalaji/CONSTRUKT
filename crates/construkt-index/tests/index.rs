@@ -163,6 +163,88 @@ fn wires_cover_their_width() {
     );
 }
 
+fn wire(width: i32, end: PathEnd, points: &[(i64, i64)]) -> Element {
+    Element::Path(Path {
+        layer: M1,
+        width,
+        end,
+        points: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+    })
+}
+
+/// Does a one-point query at `(x, y)` hit anything?
+fn hits(index: &LayoutIndex, x: i64, y: i64) -> bool {
+    !index.query(rect(x, y, x, y), None).is_empty()
+}
+
+#[test]
+fn odd_width_wires_keep_their_full_width() {
+    // Width 5 spans y = -2.5..2.5 and, with half-width ends, x = -2.5..102.5.
+    let lib = library(vec![cell(
+        "TOP",
+        vec![wire(5, PathEnd::HalfWidth, &[(0, 0), (100, 0)])],
+    )]);
+    let index = LayoutIndex::build(&lib, "TOP").unwrap();
+    // Every integer point inside the true outline hits; the first outside misses.
+    assert!(hits(&index, 50, 2) && hits(&index, 50, -2));
+    assert!(!hits(&index, 50, 3) && !hits(&index, 50, -3));
+    assert!(hits(&index, 102, 0) && hits(&index, -2, 0));
+    assert!(!hits(&index, 103, 0) && !hits(&index, -3, 0));
+    // A region reaching into the half unit beyond y = 2 still counts.
+    assert_eq!(index.query(rect(40, 2, 60, 9), None).len(), 1);
+}
+
+#[test]
+fn round_ends_are_round_not_square() {
+    // Width 20: each end is a half disk of radius 10.
+    let lib = library(vec![cell(
+        "TOP",
+        vec![wire(20, PathEnd::Round, &[(0, 0), (100, 0)])],
+    )]);
+    let index = LayoutIndex::build(&lib, "TOP").unwrap();
+    assert!(hits(&index, 110, 0), "tip of the cap");
+    assert!(hits(&index, 106, 8), "6² + 8² = 10², on the arc");
+    assert!(
+        !hits(&index, 108, 8),
+        "inside a square end, outside the round one"
+    );
+    assert!(!hits(&index, -8, -8), "same at the start");
+    assert!(!hits(&index, 111, 0));
+    // The bounding box still includes the caps.
+    assert_eq!(index.bounds(), Some(rect(-10, -10, 110, 10)));
+}
+
+#[test]
+fn custom_end_extensions_scale_with_magnification() {
+    let lib = library(vec![
+        cell(
+            "LEAF",
+            vec![wire(
+                10,
+                PathEnd::Custom { begin: 4, end: 6 },
+                &[(0, 0), (100, 0)],
+            )],
+        ),
+        cell(
+            "TOP",
+            vec![reference(
+                "LEAF",
+                0,
+                0,
+                Transform {
+                    magnification: 2.0,
+                    ..Transform::IDENTITY
+                },
+            )],
+        ),
+    ]);
+    let index = LayoutIndex::build(&lib, "TOP").unwrap();
+    // At 2x: wire from x = 0 to 200, extended by 8 before and 12 after.
+    assert!(hits(&index, -8, 0) && !hits(&index, -9, 0));
+    assert!(hits(&index, 212, 0) && !hits(&index, 213, 0));
+    assert!(hits(&index, 100, 10) && !hits(&index, 100, 11));
+}
+
 #[test]
 fn reports_bad_hierarchies() {
     let missing = library(vec![cell(

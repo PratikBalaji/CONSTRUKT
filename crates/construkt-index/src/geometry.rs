@@ -51,6 +51,17 @@ pub(crate) fn polygon_contains(polygon: &[Point], p: Point) -> bool {
     winding != 0
 }
 
+/// Does the closed disk of diameter `diameter` centered on `center` share at
+/// least one point with the closed rectangle? Exact for odd diameters too:
+/// the test compares doubled distances, so no half units are lost.
+pub(crate) fn disk_intersects_rect(center: Point, diameter: i64, rect: &Rect) -> bool {
+    let gap = |c: i64, lo: i64, hi: i64| i128::from((lo - c).max(c - hi).max(0));
+    let dx = gap(center.x, rect.min().x, rect.max().x);
+    let dy = gap(center.y, rect.min().y, rect.max().y);
+    let d = i128::from(diameter);
+    4 * (dx * dx + dy * dy) <= d * d
+}
+
 fn rect_corners(r: &Rect) -> [Point; 4] {
     let (lo, hi) = (r.min(), r.max());
     [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)]
@@ -89,6 +100,21 @@ mod tests {
     /// An L shape whose bounding box covers (5..10, 5..10), but the polygon does not.
     fn l_shape() -> Vec<Point> {
         pts(&[(0, 0), (10, 0), (10, 4), (4, 4), (4, 10), (0, 10)])
+    }
+
+    #[test]
+    fn disk_against_rects() {
+        let c = Point::new(0, 0);
+        // Diameter 10: radius 5 reaches (5, 0) and (3, 4) but not (4, 4).
+        assert!(disk_intersects_rect(c, 10, &rect(5, 0, 9, 9)));
+        assert!(disk_intersects_rect(c, 10, &rect(3, 4, 9, 9)));
+        assert!(!disk_intersects_rect(c, 10, &rect(4, 4, 9, 9)));
+        assert!(!disk_intersects_rect(c, 10, &rect(6, -1, 9, 1)));
+        // Odd diameter 5: radius 2.5 reaches (2, 1) (2²+1² = 5 ≤ 6.25) but not (2, 2).
+        assert!(disk_intersects_rect(c, 5, &rect(2, 1, 9, 9)));
+        assert!(!disk_intersects_rect(c, 5, &rect(2, 2, 9, 9)));
+        // A rectangle around the center always hits.
+        assert!(disk_intersects_rect(c, 0, &rect(-1, -1, 1, 1)));
     }
 
     #[test]
