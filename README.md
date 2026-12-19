@@ -39,14 +39,14 @@ Chips first:
 
 ## Status
 
-Very early. The workspace builds and the core types exist; the readers and indexes are next. Contributions and ideas are welcome.
+Early but real: the GDSII reader works and is tested against files from an independent tool. The geometry index and MCP server are next. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
 | Crate | Purpose |
 | --- | --- |
 | `construkt-core` | Shared types: points, rects, layers, cells |
-| `construkt-gds` | GDSII / OASIS readers |
+| `construkt-gds` | GDSII reader and writer (OASIS planned) |
 | `construkt-index` | R-tree spatial index over layout geometry |
 | `construkt-graph` | Connectivity graph from netlists and layout |
 | `construkt-cli` | `construkt` command line tool |
@@ -57,12 +57,14 @@ Very early. The workspace builds and the core types exist; the readers and index
 git clone https://github.com/PratikBalaji/CONSTRUKT
 cd CONSTRUKT
 cargo test
-cargo run -p construkt-cli
+
+# Summarize any GDSII layout
+cargo run -p construkt-cli -- info crates/construkt-gds/tests/fixtures/gdstk_inverter.gds
 ```
 
 ## Roadmap
 
-1. GDSII reader with hierarchy (cells, references, arrays)
+1. ~~GDSII reader with hierarchy (cells, references, arrays)~~ ✅
 2. R-tree index with layer-aware region queries
 3. Structural Verilog / SPICE netlist parser and connectivity graph
 4. Layout-to-netlist cross-references

@@ -5,6 +5,10 @@ version = 4
 [[package]]
 name = "construkt-cli"
 version = "0.0.1"
+dependencies = [
+ "construkt-core",
+ "construkt-gds",
+]
 
 [[package]]
 name = "construkt-core"
