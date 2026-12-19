@@ -15,5 +15,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 construkt-core = { path = "../construkt-core" }
 construkt-gds = { path = "../construkt-gds" }
+construkt-index = { version = "0.0.1", path = "../construkt-index" }
