@@ -275,8 +275,10 @@ impl Fields {
         }
         Ok(self
             .xy
-            .chunks_exact(2)
-            .map(|c| Point::new(i64::from(c[0]), i64::from(c[1])))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, y]| Point::new(i64::from(x), i64::from(y)))
             .collect())
     }
 
