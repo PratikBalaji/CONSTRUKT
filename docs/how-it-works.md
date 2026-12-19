@@ -117,6 +117,18 @@ Wires are handled exactly when they run horizontally or vertically, which is nea
 
 ---
 
+## Keeping it safe
+
+CONSTRUKT opens files that might come from anyone, so a few simple rules are built in:
+
+- **It never phones home.** No internet connections and no usage tracking. Your design stays on your computer.
+- **It only looks, never touches.** Reading and searching a design never changes the file.
+- **Bad files get a polite "no," not a crash.** If a file is damaged or deliberately broken, CONSTRUKT says what's wrong and where. We test this by feeding it tens of thousands of scrambled files on every change.
+- **It won't be tricked into endless work.** A tiny file can say "repeat this a thousand times, inside something repeated a thousand times, inside..." and describe more shapes than any computer can hold. CONSTRUKT counts as it goes and stops with a clear message once a sensible limit is passed.
+- **AI agents only see what you allow.** When the agent plug-in is finished, it will only open the files you name when you start it.
+
+See [SECURITY.md](../SECURITY.md) for the details.
+
 ## Why Rust?
 
 Chip files are huge and the queries need to be fast. Rust gives us C-like speed with strong safety guarantees: whole classes of crashes and memory bugs are caught before the code ever runs. That matters when parsing large binary files that may come from anywhere.
