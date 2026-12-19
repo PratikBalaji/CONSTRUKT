@@ -39,7 +39,7 @@ Chips first:
 
 ## Status
 
-Early but real: the GDSII reader and the exact geometry index work, tested against files from an independent tool. The MCP server for AI agents is next. Contributions and ideas are welcome.
+Early but real: the GDSII reader, the exact geometry index and the MCP server for AI agents work, tested against files from an independent tool. The netlist connectivity graph is next. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
@@ -49,7 +49,17 @@ Early but real: the GDSII reader and the exact geometry index work, tested again
 | `construkt-gds` | GDSII reader and writer (OASIS planned) |
 | `construkt-index` | Hierarchy flattening and exact R-tree region queries |
 | `construkt-graph` | Connectivity graph from netlists and layout |
-| `construkt-cli` | `construkt` command line tool |
+| `construkt-mcp` | MCP server exposing read-only layout tools to AI agents |
+| `construkt-cli` | `construkt` command line tool (`info`, `query`, `mcp`) |
+
+## Use it from your AI agent
+
+```sh
+cargo install --git https://github.com/PratikBalaji/CONSTRUKT construkt-cli
+claude mcp add construkt -- construkt mcp /absolute/path/to/chip.gds
+```
+
+Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"* or *"where is the VDD label?"*. Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list.
 
 ## Getting started
 
@@ -79,7 +89,7 @@ cargo run -p construkt-cli -- query crates/construkt-gds/tests/fixtures/gdstk_in
 4. Layout-to-netlist cross-references
 5. Embedding pipeline and hybrid retrieval (vector + spatial + graph)
 6. LLM-facing query API that cites source coordinates
-7. MCP server so AI agents can query CONSTRUKT directly
+7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
 8. Public benchmark of layout and netlist questions on open designs (SKY130)
 9. OASIS reader
 
