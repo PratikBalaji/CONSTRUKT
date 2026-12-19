@@ -91,8 +91,10 @@ impl Record {
         self.check(dt::INT2, 2, "2-byte integer")?;
         Ok(self
             .data
-            .chunks_exact(2)
-            .map(|c| i16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_be_bytes(*c))
             .collect())
     }
 
@@ -107,8 +109,10 @@ impl Record {
         self.check(dt::INT4, 4, "4-byte integer")?;
         Ok(self
             .data
-            .chunks_exact(4)
-            .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_be_bytes(*c))
             .collect())
     }
 
@@ -123,8 +127,10 @@ impl Record {
         self.check(dt::REAL8, 8, "8-byte real")?;
         Ok(self
             .data
-            .chunks_exact(8)
-            .map(|c| decode_real8([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| decode_real8(*c))
             .collect())
     }
 
