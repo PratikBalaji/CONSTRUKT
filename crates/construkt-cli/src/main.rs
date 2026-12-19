@@ -43,6 +43,18 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+    /// Run an MCP server so AI agents can query these layouts.
+    ///
+    /// The agent can only see the files listed here. Speaks MCP over
+    /// standard input/output; add it to your agent's MCP configuration.
+    Mcp {
+        /// GDSII files to serve. Agents refer to them by file name without extension.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Top cell to flatten in every file. Default: each file's only top cell.
+        #[arg(long)]
+        top: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -77,6 +89,20 @@ fn run(cli: Cli) -> Result<String, String> {
             let region = to_db_rect(region, library.units);
             let layers = (!layers.is_empty()).then_some(layers.as_slice());
             Ok(report_hits(&index, region, layers, limit))
+        }
+        Command::Mcp { files, top } => {
+            let server =
+                construkt_mcp::load_layouts(&files, top.as_deref()).map_err(|e| e.to_string())?;
+            // Status goes to stderr: stdout carries the MCP protocol.
+            eprintln!("construkt: serving {} layout(s) over MCP", files.len());
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            runtime
+                .block_on(construkt_mcp::serve_stdio(server))
+                .map_err(|e| e.to_string())?;
+            Ok(String::new())
         }
     }
 }
