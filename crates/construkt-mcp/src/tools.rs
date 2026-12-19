@@ -83,6 +83,9 @@ pub struct FindLabelsParams {
     pub layout: String,
     /// Text to look for inside labels (case-insensitive), such as a pin or net name.
     pub text: String,
+    /// Match the whole label exactly (case-sensitive) instead of a substring.
+    #[serde(default)]
+    pub exact: bool,
     /// Maximum number of labels to return (default 100, at most 1000).
     #[serde(default)]
     pub limit: Option<usize>,
@@ -103,15 +106,17 @@ pub struct LayoutSummary {
     pub user_units_per_db_unit: f64,
     /// Number of cells in the library.
     pub cells: usize,
-    /// Number of shapes after flattening.
+    /// Number of geometric shapes (polygons and wires) after flattening, not counting labels.
     pub shapes: usize,
+    /// Number of text labels after flattening.
+    pub labels: usize,
     /// Bounding box of the whole design in user units: [x0, y0, x1, y1].
     pub bounds: Option<[f64; 4]>,
-    /// Shape count per layer after flattening.
+    /// Item count per layer after flattening (shapes and labels).
     pub layers: Vec<LayerCount>,
 }
 
-/// Shapes on one layer.
+/// Items on one layer.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct LayerCount {
     /// "LAYER/DATATYPE".
@@ -226,7 +231,7 @@ impl Server {
 
     /// List the loaded layouts with their top cell, units, size and layers.
     #[tool(
-        description = "List the chip layouts loaded in this server, with top cell, units, bounds and shapes per layer. Call this first.",
+        description = "List the chip layouts loaded in this server, with top cell, units, bounds, shape and label counts, and items per layer. Call this first.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     #[must_use]
@@ -236,6 +241,11 @@ impl Server {
             .iter()
             .map(|(name, layout)| {
                 let units = layout.library.units;
+                let labels = layout
+                    .index
+                    .iter()
+                    .filter(|h| matches!(h.shape.geometry, Geometry::Label { .. }))
+                    .count();
                 LayoutSummary {
                     name: name.clone(),
                     file: layout
@@ -247,7 +257,8 @@ impl Server {
                     meters_per_db_unit: units.meters_per_db_unit,
                     user_units_per_db_unit: units.user_units_per_db_unit,
                     cells: layout.library.cells.len(),
-                    shapes: layout.index.len(),
+                    shapes: layout.index.len() - labels,
+                    labels,
                     bounds: layout.index.bounds().map(|r| to_user_rect(&r, units)),
                     layers: layout
                         .index
@@ -445,7 +456,7 @@ impl Server {
     ///
     /// Returns an invalid-parameters error for an unknown layout.
     #[tool(
-        description = "Find text labels (usually pin or net names) containing the given text, with their position and instance path.",
+        description = "Find text labels (usually pin or net names) containing the given text (or exactly equal to it with exact=true), with their position and instance path.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub fn find_labels(
@@ -458,9 +469,10 @@ impl Server {
         let matches: Vec<Hit<'_>> = layout
             .index
             .iter()
-            .filter(|h| {
-                matches!(&h.shape.geometry,
-                    Geometry::Label { text, .. } if text.to_lowercase().contains(&needle))
+            .filter(|h| match &h.shape.geometry {
+                Geometry::Label { text, .. } if p.exact => *text == p.text,
+                Geometry::Label { text, .. } => text.to_lowercase().contains(&needle),
+                Geometry::Polygon(_) | Geometry::Wire { .. } => false,
             })
             .collect();
         Ok(Json(ShapeList {

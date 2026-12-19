@@ -1,0 +1,58 @@
+{
+ "layout_name": "sky130_rows",
+ "note": "Coordinates are in micrometers.",
+ "questions": [
+  {
+   "id": 1,
+   "question": "How many cells are in the layout library?"
+  },
+  {
+   "id": 2,
+   "question": "What is the name of the top cell?"
+  },
+  {
+   "id": 3,
+   "question": "How many shapes and labels does the fully flattened design contain in total?"
+  },
+  {
+   "id": 4,
+   "question": "What are the width and height of the whole design's bounding box, in micrometers?"
+  },
+  {
+   "id": 5,
+   "question": "How many copies of the cell sky130_fd_sc_hd__inv_1 are placed in the whole design, counting every placement through the hierarchy?"
+  },
+  {
+   "id": 6,
+   "question": "How many polygons (not counting wires or labels) are drawn directly in the cell sky130_fd_sc_hd__inv_1?"
+  },
+  {
+   "id": 7,
+   "question": "Which cells place the cell sky130_fd_sc_hd__inv_1? List their names."
+  },
+  {
+   "id": 8,
+   "question": "How many labels in the whole flattened design have exactly the text VPWR?"
+  },
+  {
+   "id": 9,
+   "question": "How many metal-1 shapes (layer 68/20) touch the rectangle from (33.77, 7.88) to (37.77, 11.88) micrometers?"
+  },
+  {
+   "id": 10,
+   "question": "How many metal-1 shapes (layer 68/20) touch the rectangle from (17.38, 30.67) to (21.38, 34.67) micrometers?"
+  },
+  {
+   "id": 11,
+   "question": "How many metal-1 shapes (layer 68/20) touch the rectangle from (86.54, 42.12) to (90.54, 46.12) micrometers?"
+  },
+  {
+   "id": 12,
+   "question": "Which standard cell has a diffusion shape (layer 65/20) covering the point (25.471, 4.814) micrometers? Give the cell name."
+  },
+  {
+   "id": 13,
+   "question": "Is there any polysilicon shape (layer 66/20) touching the rectangle from (285.8, 0) to (290.8, 10) micrometers? Answer with the number of shapes."
+  }
+ ]
+}

@@ -167,6 +167,7 @@ dependencies = [
  "construkt-gds",
  "construkt-index",
  "construkt-mcp",
+ "serde_json",
  "tokio",
 ]
 
@@ -192,6 +193,7 @@ dependencies = [
  "construkt-core",
  "construkt-gds",
  "rstar",
+ "serde_json",
 ]
 
 [[package]]
