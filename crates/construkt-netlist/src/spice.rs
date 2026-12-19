@@ -3,7 +3,9 @@
 //! Understands the parts of SPICE that describe connectivity:
 //! `.subckt`/`.ends` blocks, subcircuit calls (`X`), the common devices
 //! (`M`, `R`, `C`, `L`, `D`, `Q`, `J`, `V`, `I`, `E`, `F`, `G`, `H`),
-//! `+` continuation lines, comments, and CDL's `*.PININFO` pin directions.
+//! `+` continuation lines, comments, CDL's `*.PININFO` pin directions, and
+//! global nets (ground node `0` and `.global` names, which are the same
+//! wire in every subcircuit).
 //! Parameters (`w=1u`) are ignored. `.include` and `.lib` are never
 //! followed: CONSTRUKT only reads the files it is given.
 
@@ -21,7 +23,11 @@ pub const TOP_LEVEL: &str = "(top)";
 /// `.subckt` nested in another. Lines the reader does not understand become
 /// [`Warning`]s instead.
 pub fn parse_spice(text: &str) -> Result<Netlist> {
-    let mut netlist = Netlist::default();
+    // Node 0 is ground in every subcircuit.
+    let mut netlist = Netlist {
+        globals: vec!["0".to_owned()],
+        ..Netlist::default()
+    };
     let mut current: Option<Module> = None;
     let mut top: Option<Module> = None;
 
@@ -59,8 +65,14 @@ pub fn parse_spice(text: &str) -> Result<Netlist> {
                     "{first} not followed: CONSTRUKT only reads the files it is given"
                 ),
             });
+        } else if keyword == ".global" {
+            for name in &tokens[1..] {
+                if !netlist.globals.contains(name) {
+                    netlist.globals.push(name.clone());
+                }
+            }
         } else if keyword.starts_with('.') || keyword.starts_with('*') {
-            // Other directives (.param, .model, .global, ...) carry no connectivity.
+            // Other directives (.param, .model, ...) carry no connectivity.
         } else {
             match element(line, &tokens) {
                 Ok(Some(instance)) => {

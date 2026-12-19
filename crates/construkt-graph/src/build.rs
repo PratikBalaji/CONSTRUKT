@@ -23,11 +23,12 @@ pub(crate) fn build(
     let top = choose_top(netlist, &defs, top)?;
 
     let mut builder = Builder {
+        globals: netlist.globals.iter().map(String::as_str).collect(),
         defs,
         limits,
         parent: Vec::new(),
         names: Vec::new(),
-        constants: HashMap::new(),
+        shared: HashMap::new(),
         leaves: Vec::new(),
         expansions: 0,
         stack: vec![&top.name],
@@ -93,8 +94,10 @@ struct Builder<'a> {
     parent: Vec<Raw>,
     /// The hierarchical name each raw net was created with.
     names: Vec<String>,
-    /// Tie-off constants (`1'b0`, ...) are one net each, design-wide.
-    constants: HashMap<&'a str, Raw>,
+    /// Names that are one net design-wide: global nets (SPICE `0`,
+    /// `.global`) and tie-off constants (`1'b0`, ...).
+    globals: HashSet<&'a str>,
+    shared: HashMap<&'a str, Raw>,
     /// Leaves with pins still pointing at raw nets.
     leaves: Vec<RawLeaf<'a>>,
     expansions: usize,
@@ -128,15 +131,24 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn is_shared(&self, name: &str) -> bool {
+        name.starts_with("1'b") || self.globals.contains(name)
+    }
+
+    /// The design-wide net for a global or constant name.
+    fn shared_net(&mut self, name: &'a str) -> Raw {
+        if let Some(&id) = self.shared.get(name) {
+            return id;
+        }
+        let id = self.new_net(name.to_owned());
+        self.shared.insert(name, id);
+        id
+    }
+
     /// The raw net a module-local name refers to, creating it on first use.
     fn local_net(&mut self, local: &mut HashMap<&'a str, Raw>, prefix: &str, name: &'a str) -> Raw {
-        if name.starts_with("1'b") {
-            if let Some(&id) = self.constants.get(name) {
-                return id;
-            }
-            let id = self.new_net(name.to_owned());
-            self.constants.insert(name, id);
-            return id;
+        if self.is_shared(name) {
+            return self.shared_net(name);
         }
         if let Some(&id) = local.get(name) {
             return id;
@@ -165,6 +177,17 @@ impl<'a> Builder<'a> {
                 limit: "hierarchy depth",
                 max: self.limits.max_depth,
             });
+        }
+        // A pin named like a global net (say VDD with `.global VDD`) still
+        // joins whatever the parent connected to it with the global net.
+        let bound_globals: Vec<(&'a str, Raw)> = local
+            .iter()
+            .filter(|(name, _)| self.is_shared(name))
+            .map(|(name, id)| (*name, *id))
+            .collect();
+        for (name, id) in bound_globals {
+            let global = self.shared_net(name);
+            self.union(global, id);
         }
         for (a, b) in &module.aliases {
             let a = self.local_net(&mut local, prefix, a);
@@ -316,7 +339,8 @@ impl<'a> Builder<'a> {
 /// Pairs each connected pin bit with its net. Pins of a defined child are
 /// borrowed from its port list; pins of an unknown master are named from
 /// the connection itself. Buses line up at their least significant bit, as
-/// in Verilog.
+/// in Verilog: extra connection bits are dropped, and an input pin wider
+/// than its connection has its upper bits tied to `1'b0`.
 fn resolve_pins<'a>(
     instance: &'a Instance,
     child: Option<&'a Module>,
@@ -330,8 +354,13 @@ fn resolve_pins<'a>(
         });
         if let Some(port) = port {
             let n = port.bits.len().min(nets.len());
-            let bits = &port.bits[port.bits.len() - n..];
-            for (bit, net) in bits.iter().zip(&nets[nets.len() - n..]) {
+            let (upper, lower) = port.bits.split_at(port.bits.len() - n);
+            if port.direction == Direction::Input {
+                for bit in upper {
+                    out.push((Cow::Borrowed(bit.as_str()), port.direction, "1'b0"));
+                }
+            }
+            for (bit, net) in lower.iter().zip(&nets[nets.len() - n..]) {
                 out.push((Cow::Borrowed(bit.as_str()), port.direction, net.as_str()));
             }
             continue;

@@ -270,3 +270,58 @@ fn limits_stop_netlist_bombs() {
         }
     ));
 }
+
+#[test]
+fn narrow_connections_to_wide_inputs_are_zero_extended() {
+    let g = Connectivity::build(
+        &verilog(
+            "module wide(input [3:0] A, output [3:0] Y); endmodule
+             module top(input a, output y);
+               wide u (.A(a), .Y(y));
+             endmodule",
+        ),
+        None,
+    )
+    .unwrap();
+    assert_eq!(pins_on(&g, "a"), ["u.A[0]"]);
+    assert_eq!(pins_on(&g, "1'b0"), ["u.A[1]", "u.A[2]", "u.A[3]"]);
+    // Outputs are not extended: the upper bits are simply unconnected.
+    assert_eq!(pins_on(&g, "y"), ["u.Y[0]"]);
+    assert_eq!(g.instance(g.instance_id("u").unwrap()).pins.len(), 5);
+}
+
+#[test]
+fn spice_ground_and_global_nets_are_shared_across_subcircuits() {
+    let n = parse_spice(
+        ".global VDD
+.subckt load a
+R1 a VDD 1k
+R2 a 0 1k
+.ends
+.subckt pair x y
+X1 x load
+X2 y load
+.ends",
+    )
+    .unwrap();
+    let g = Connectivity::build(&n, None).unwrap();
+    assert_eq!(pins_on(&g, "VDD"), ["X1/R1.n", "X2/R1.n"]);
+    assert_eq!(pins_on(&g, "0"), ["X1/R2.n", "X2/R2.n"]);
+}
+
+#[test]
+fn a_pin_named_like_a_global_joins_the_global_net() {
+    let n = parse_spice(
+        ".global VDD
+.subckt cell a VDD
+R1 a VDD 1k
+.ends
+.subckt top p
+X1 p rail cell
+R9 rail VDD 1k
+.ends",
+    )
+    .unwrap();
+    let g = Connectivity::build(&n, None).unwrap();
+    assert_eq!(g.net_id("rail"), g.net_id("VDD"));
+}

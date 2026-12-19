@@ -8,6 +8,9 @@ pub struct Netlist {
     /// Constructs the reader understood but skipped, such as behavioral
     /// code or expressions in connections. Capped at [`MAX_WARNINGS`].
     pub warnings: Vec<Warning>,
+    /// Net names that mean the same wire everywhere in the design, such as
+    /// SPICE ground `0` and nets named by `.global`.
+    pub globals: Vec<String>,
 }
 
 /// The most warnings kept per netlist; later ones are only counted.
@@ -24,6 +27,11 @@ impl Netlist {
     /// across files (for example a Verilog top level plus SPICE cells).
     pub fn extend(&mut self, other: Netlist) {
         self.modules.extend(other.modules);
+        for g in other.globals {
+            if !self.globals.contains(&g) {
+                self.globals.push(g);
+            }
+        }
         for w in other.warnings {
             self.warn(w);
         }
