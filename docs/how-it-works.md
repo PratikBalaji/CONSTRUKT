@@ -30,6 +30,21 @@ Steps 1 to 5 happen once, when you load a design (and again when it changes). St
 
 **In the code:** `construkt-gds` (layout files) and, later, a netlist reader.
 
+**Status: working.** The GDSII reader is built. Try it on any `.gds` file:
+
+```sh
+cargo run -p construkt-cli -- info path/to/chip.gds
+```
+
+It prints the library name, the size of one unit, how many blocks (cells) there are, which ones are at the top of the design, and how many shapes sit on each layer. Behind the scenes it:
+
+- reads the file record by record (a GDSII file is a long list of small labeled chunks),
+- converts GDSII's unusual 1970s-era number format into normal numbers without losing a single digit,
+- skips the bits that don't affect the design's shape (timestamps, fonts, comments), and
+- refuses broken files with a clear message saying *where* in the file the problem is, instead of guessing.
+
+It can also *write* GDSII. We mainly use that for testing: we write a design, read it back, and check that nothing changed. We also test against a file made by a completely separate tool ([gdstk](https://github.com/heitzmann/gdstk)) so that we know CONSTRUKT agrees with the rest of the world, not just with itself.
+
 ## Step 2: Organize into a common model
 
 **What it does:** Turns what was read into a small set of clear building blocks: *shapes* (a rectangle or polygon on a given *layer*), *cells* (reusable blocks, like a single memory bit), and *instances* (each place a cell is used).
@@ -90,4 +105,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 to 4 are being built first, starting with reading GDSII files. See the [roadmap in the main README](../README.md#roadmap).
+Step 1 (reading GDSII) works today. Next up are the map (step 3) and a plug-in for AI agents (the MCP server), followed by the wiring diagram and the catalog. See the [roadmap in the main README](../README.md#roadmap).
