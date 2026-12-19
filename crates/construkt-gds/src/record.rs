@@ -74,7 +74,7 @@ impl Record {
                 ),
             ));
         }
-        if self.data.len() % unit != 0 {
+        if !self.data.len().is_multiple_of(unit) {
             return Err(Error::malformed(
                 self.offset,
                 format!(
@@ -170,7 +170,7 @@ impl<R: Read> RecordReader<R> {
             return Ok(None);
         }
         let len = u16::from_be_bytes([header[0], header[1]]);
-        if len < 4 || len % 2 != 0 {
+        if len < 4 || !len.is_multiple_of(2) {
             return Err(Error::malformed(
                 offset,
                 format!("invalid record length {len}"),
@@ -269,7 +269,7 @@ impl<W: Write> RecordWriter<W> {
 
     pub fn ascii(&mut self, rtype: u8, s: &str) -> Result<()> {
         let mut payload = s.as_bytes().to_vec();
-        if payload.len() % 2 != 0 {
+        if !payload.len().is_multiple_of(2) {
             payload.push(0);
         }
         self.raw(rtype, dt::ASCII, &payload)

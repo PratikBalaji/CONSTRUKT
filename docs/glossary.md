@@ -12,6 +12,8 @@
 
 **Instance:** One placement of a cell in a design. A cell used 1,000 times has 1,000 instances.
 
+**Instance path:** The "street address" of one copy of a block, from the top of the design down, such as `TOP/INV#e1[3,1]`.
+
 **Layer:** One material or level in the chip, such as a particular metal wiring level. Each shape belongs to a layer.
 
 **LLM (large language model):** An AI model that reads and writes text, such as the ones behind chat assistants.

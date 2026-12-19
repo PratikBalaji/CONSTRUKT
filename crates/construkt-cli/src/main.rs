@@ -2,46 +2,193 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::str::FromStr;
 
-use construkt_core::Layer;
-use construkt_gds::{Element, Library};
+use clap::{Parser, Subcommand};
+use construkt_core::{Layer, Point, Rect};
+use construkt_gds::{Element, Library, Units};
+use construkt_index::{Geometry, LayoutIndex};
 
-const USAGE: &str = "\
-construkt: retrieval over native chip design data
+/// Retrieval over native chip design data.
+#[derive(Parser)]
+#[command(name = "construkt", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-Usage:
-  construkt info <file.gds>   Summarize a GDSII layout
-  construkt --version         Print the version
-  construkt --help            Print this help
-";
+#[derive(Subcommand)]
+enum Command {
+    /// Summarize a GDSII layout: cells, top cells, element and layer counts.
+    Info {
+        /// GDSII file to read.
+        file: PathBuf,
+    },
+    /// Find the shapes that touch a region.
+    Query {
+        /// GDSII file to read.
+        file: PathBuf,
+        /// Region as x0,y0,x1,y1 in user units (usually micrometers).
+        #[arg(long, value_parser = parse_region)]
+        region: [f64; 4],
+        /// Only these layers, as LAYER/DATATYPE (repeatable). Default: all layers.
+        #[arg(long = "layer", value_parser = parse_layer)]
+        layers: Vec<Layer>,
+        /// Top cell to flatten. Default: the library's only top cell.
+        #[arg(long)]
+        top: Option<String>,
+        /// Show at most this many results.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+}
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["info", path] => match construkt_gds::read_file(path) {
-            Ok(library) => {
-                print!("{}", summarize(&library));
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("error: {path}: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        ["--version" | "-V"] => {
-            println!("construkt {}", env!("CARGO_PKG_VERSION"));
+    match run(Cli::parse()) {
+        Ok(output) => {
+            print!("{output}");
             ExitCode::SUCCESS
         }
-        ["--help" | "-h"] => {
-            print!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        _ => {
-            eprint!("{USAGE}");
-            ExitCode::from(2)
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
         }
     }
+}
+
+fn run(cli: Cli) -> Result<String, String> {
+    match cli.command {
+        Command::Info { file } => Ok(summarize(&load(&file)?)),
+        Command::Query {
+            file,
+            region,
+            layers,
+            top,
+            limit,
+        } => {
+            let library = load(&file)?;
+            let top = match top {
+                Some(name) => name,
+                None => single_top(&library)?,
+            };
+            let index = LayoutIndex::build(&library, &top).map_err(|e| e.to_string())?;
+            let region = to_db_rect(region, library.units);
+            let layers = (!layers.is_empty()).then_some(layers.as_slice());
+            Ok(report_hits(&index, region, layers, limit))
+        }
+    }
+}
+
+fn load(file: &PathBuf) -> Result<Library, String> {
+    construkt_gds::read_file(file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+fn single_top(library: &Library) -> Result<String, String> {
+    match library.top_cells()[..] {
+        [only] => Ok(only.name.clone()),
+        [] => Err("the library has no top cell".to_owned()),
+        ref many => Err(format!(
+            "the library has {} top cells ({}); choose one with --top",
+            many.len(),
+            many.iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn parse_layer(s: &str) -> Result<Layer, String> {
+    let (layer, datatype) = s.split_once('/').unwrap_or((s, "0"));
+    let num = |v: &str| u16::from_str(v.trim()).map_err(|_| format!("invalid layer {s:?}"));
+    Ok(Layer {
+        layer: num(layer)?,
+        datatype: num(datatype)?,
+    })
+}
+
+fn parse_region(s: &str) -> Result<[f64; 4], String> {
+    let values: Vec<f64> = s
+        .split(',')
+        .map(|v| f64::from_str(v.trim()))
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("invalid region {s:?}; expected x0,y0,x1,y1"))?;
+    <[f64; 4]>::try_from(values).map_err(|_| format!("region {s:?} needs exactly 4 numbers"))
+}
+
+/// User units to database units, rounded to the nearest unit.
+#[allow(clippy::cast_possible_truncation)]
+fn to_db(value: f64, units: Units) -> i64 {
+    (value / units.user_units_per_db_unit).round() as i64
+}
+
+/// Formats database units as user units, with just enough decimals for one
+/// database unit (3 decimals for 1 nm in µm) and no trailing zeros.
+fn to_user(value: i64, units: Units) -> String {
+    let step = units.user_units_per_db_unit.abs();
+    // Small, positive and finite for any real unit setting; clamp the rest.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let decimals = if step > 0.0 && step < 1.0 {
+        (-step.log10()).ceil().min(12.0) as usize
+    } else {
+        0
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let text = format!("{:.decimals$}", value as f64 * step);
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
+fn to_db_rect([x0, y0, x1, y1]: [f64; 4], units: Units) -> Rect {
+    Rect::new(
+        Point::new(to_db(x0, units), to_db(y0, units)),
+        Point::new(to_db(x1, units), to_db(y1, units)),
+    )
+}
+
+fn report_hits(
+    index: &LayoutIndex,
+    region: Rect,
+    layers: Option<&[Layer]>,
+    limit: usize,
+) -> String {
+    let units = index.units();
+    let hits = index.query(region, layers);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} shape(s) in top cell {} touch the region",
+        hits.len(),
+        index.top()
+    );
+    for hit in hits.iter().take(limit) {
+        let (lo, hi) = (hit.shape.bbox.min(), hit.shape.bbox.max());
+        let kind = match &hit.shape.geometry {
+            Geometry::Polygon(_) => "polygon".to_owned(),
+            Geometry::Wire { width, .. } => format!("wire w={}", to_user(*width, units)),
+            Geometry::Label { text, .. } => format!("label {text:?}"),
+        };
+        let _ = writeln!(
+            out,
+            "  {:>5}/{:<5} {kind:<16} ({}, {})..({}, {})  {}",
+            hit.shape.layer.layer,
+            hit.shape.layer.datatype,
+            to_user(lo.x, units),
+            to_user(lo.y, units),
+            to_user(hi.x, units),
+            to_user(hi.y, units),
+            index.instance_path(hit.placement),
+        );
+    }
+    if hits.len() > limit {
+        let _ = writeln!(out, "  ... {} more (raise --limit)", hits.len() - limit);
+    }
+    out
 }
 
 #[derive(Default)]
@@ -93,9 +240,12 @@ fn summarize(library: &Library) -> String {
         "Elements:  {} polygons, {} paths, {} boxes, {} labels, {} references, {} arrays",
         counts.boundaries, counts.paths, counts.boxes, counts.texts, counts.refs, counts.arrays
     );
-    let _ = writeln!(out, "Layers:");
+    let _ = writeln!(
+        out,
+        "Layers (shapes defined per cell, before expanding references):"
+    );
     for (layer, n) in &layers {
-        let _ = writeln!(out, "  {:>5}/{:<5} {n} shapes", layer.layer, layer.datatype);
+        let _ = writeln!(out, "  {:>5}/{:<5} {n}", layer.layer, layer.datatype);
     }
     out
 }
@@ -103,18 +253,20 @@ fn summarize(library: &Library) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use construkt_core::Point;
-    use construkt_gds::{Boundary, Cell, Reference, Transform, Units};
+    use construkt_gds::{Boundary, Cell, Reference, Transform};
 
-    #[test]
-    fn summary_lists_cells_and_layers() {
+    fn demo() -> Library {
         let mut leaf = Cell::new("LEAF");
         leaf.elements.push(Element::Boundary(Boundary {
             layer: Layer {
                 layer: 1,
                 datatype: 0,
             },
-            points: vec![Point::new(0, 0), Point::new(1, 0), Point::new(1, 1)],
+            points: vec![
+                Point::new(0, 0),
+                Point::new(1000, 0),
+                Point::new(1000, 1000),
+            ],
         }));
         let mut top = Cell::new("TOP");
         top.elements.push(Element::Ref(Reference {
@@ -124,11 +276,59 @@ mod tests {
         }));
         let mut library = Library::new("demo", Units::default());
         library.cells = vec![leaf, top];
+        library
+    }
 
-        let report = summarize(&library);
+    #[test]
+    fn summary_lists_cells_and_layers() {
+        let report = summarize(&demo());
         assert!(report.contains("Cells:     2"));
         assert!(report.contains("Top cells: TOP"));
         assert!(report.contains("1 polygons"));
         assert!(report.contains("1/0"));
+    }
+
+    #[test]
+    fn query_report_uses_user_units() {
+        let library = demo();
+        let index = LayoutIndex::build(&library, "TOP").unwrap();
+        let region = to_db_rect([0.9, 0.1, 2.0, 0.2], library.units);
+        let report = report_hits(&index, region, None, 10);
+        assert!(report.starts_with("1 shape(s)"), "{report}");
+        assert!(report.contains("(0, 0)..(1, 1)"), "{report}");
+        assert!(report.contains("TOP/LEAF#e0"), "{report}");
+    }
+
+    #[test]
+    fn parses_layers_and_regions() {
+        assert_eq!(
+            parse_layer("68/20").unwrap(),
+            Layer {
+                layer: 68,
+                datatype: 20
+            }
+        );
+        assert_eq!(parse_layer("5").unwrap().datatype, 0);
+        assert!(parse_layer("x/1").is_err());
+        let region = parse_region("0,0,1.5,2").unwrap();
+        assert_eq!(
+            region.map(f64::to_bits),
+            [0.0, 0.0, 1.5, 2.0].map(f64::to_bits)
+        );
+        assert!(parse_region("0,0,1").is_err());
+    }
+
+    #[test]
+    fn formats_user_units_without_float_noise() {
+        let units = Units::default();
+        assert_eq!(to_user(1380, units), "1.38");
+        assert_eq!(to_user(-5, units), "-0.005");
+        assert_eq!(to_user(2000, units), "2");
+    }
+
+    #[test]
+    fn cli_definition_is_valid() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
     }
 }

@@ -270,7 +270,7 @@ impl Fields {
     }
 
     fn points(&self, at: u64) -> Result<Vec<Point>> {
-        if self.xy.is_empty() || self.xy.len() % 2 != 0 {
+        if self.xy.is_empty() || !self.xy.len().is_multiple_of(2) {
             return Err(Error::malformed(at, "element has missing or odd XY data"));
         }
         Ok(self
