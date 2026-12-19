@@ -42,6 +42,9 @@ enum Command {
         /// Show at most this many results.
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Print results as JSON (coordinates in database units) for scripts.
+        #[arg(long)]
+        json: bool,
     },
     /// Run an MCP server so AI agents can query these layouts.
     ///
@@ -79,6 +82,7 @@ fn run(cli: Cli) -> Result<String, String> {
             layers,
             top,
             limit,
+            json,
         } => {
             let library = load(&file)?;
             let top = match top {
@@ -88,7 +92,11 @@ fn run(cli: Cli) -> Result<String, String> {
             let index = LayoutIndex::build(&library, &top).map_err(|e| e.to_string())?;
             let region = to_db_rect(region, library.units);
             let layers = (!layers.is_empty()).then_some(layers.as_slice());
-            Ok(report_hits(&index, region, layers, limit))
+            if json {
+                Ok(json_hits(&index, region, layers, limit))
+            } else {
+                Ok(report_hits(&index, region, layers, limit))
+            }
         }
         Command::Mcp { files, top } => {
             let server =
@@ -217,6 +225,38 @@ fn report_hits(
     out
 }
 
+/// Machine-readable query results: exact database-unit coordinates.
+fn json_hits(index: &LayoutIndex, region: Rect, layers: Option<&[Layer]>, limit: usize) -> String {
+    let hits = index.query(region, layers);
+    let shapes: Vec<serde_json::Value> = hits
+        .iter()
+        .take(limit)
+        .map(|hit| {
+            let (lo, hi) = (hit.shape.bbox.min(), hit.shape.bbox.max());
+            let (kind, text) = match &hit.shape.geometry {
+                Geometry::Polygon(_) => ("polygon", None),
+                Geometry::Wire { .. } => ("wire", None),
+                Geometry::Label { text, .. } => ("label", Some(text.as_str())),
+            };
+            serde_json::json!({
+                "layer": [hit.shape.layer.layer, hit.shape.layer.datatype],
+                "kind": kind,
+                "bbox": [lo.x, lo.y, hi.x, hi.y],
+                "text": text,
+                "cell": hit.cell,
+                "instance_path": index.instance_path(hit.placement),
+            })
+        })
+        .collect();
+    let out = serde_json::json!({
+        "top": index.top(),
+        "region": [region.min().x, region.min().y, region.max().x, region.max().y],
+        "total": hits.len(),
+        "shapes": shapes,
+    });
+    format!("{out}\n")
+}
+
 #[derive(Default)]
 struct Counts {
     boundaries: usize,
@@ -323,6 +363,21 @@ mod tests {
         assert!(report.starts_with("1 shape(s)"), "{report}");
         assert!(report.contains("(0, 0)..(1, 1)"), "{report}");
         assert!(report.contains("TOP/LEAF#e0"), "{report}");
+    }
+
+    #[test]
+    fn json_report_is_machine_readable() {
+        let library = demo();
+        let index = LayoutIndex::build(&library, "TOP").unwrap();
+        let region = Rect::new(Point::new(900, 100), Point::new(2000, 200));
+        let out: serde_json::Value =
+            serde_json::from_str(&json_hits(&index, region, None, 10)).unwrap();
+        assert_eq!(out["total"], 1);
+        assert_eq!(
+            out["shapes"][0]["bbox"],
+            serde_json::json!([0, 0, 1000, 1000])
+        );
+        assert_eq!(out["shapes"][0]["instance_path"], "TOP/LEAF#e0");
     }
 
     #[test]

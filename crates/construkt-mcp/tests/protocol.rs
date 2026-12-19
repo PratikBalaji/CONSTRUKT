@@ -94,7 +94,9 @@ async fn answers_layout_questions() {
     let layout = &layouts["layouts"][0];
     assert_eq!(layout["name"], "gdstk_inverter");
     assert_eq!(layout["top_cell"], "TOP");
-    assert_eq!(layout["shapes"], 27);
+    // 9 placements of INV, each with a polygon, a wire and a label.
+    assert_eq!(layout["shapes"], 18);
+    assert_eq!(layout["labels"], 9);
 
     let cell = call(
         &client,
@@ -127,6 +129,15 @@ async fn answers_layout_questions() {
     assert_eq!(labels["total"], 9);
     assert_eq!(labels["shapes"].as_array().unwrap().len(), 2);
     assert_eq!(labels["shapes"][0]["text"], "Y");
+
+    let exact = call(
+        &client,
+        "find_labels",
+        json!({"layout": "gdstk_inverter", "text": "y", "exact": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(exact["total"], 0, "exact match is case-sensitive");
 
     client.cancel().await.unwrap();
 }

@@ -117,6 +117,24 @@ Wires are handled exactly when they run horizontally or vertically, which is nea
 
 ---
 
+## Talking to AI agents (the MCP plug-in)
+
+**What it does:** Lets an AI assistant, such as Claude or Cursor, use CONSTRUKT as a tool. You tell your assistant "here's my chip file," and from then on it can look things up in the design on its own while it chats with you.
+
+**Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
+
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are five questions it can ask today (see [the tool list](mcp.md#tools)).
+
+**Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
+
+## How do we know the answers are right?
+
+We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](../benchmarks/README.md) use real chip building blocks from SkyWater's open-source SKY130 process, all 437 of them arranged the way a real chip lays them out. Then:
+
+1. **A second opinion on every answer.** We asked 12,000 random "what's here?" questions and had a separate, well-known layout tool answer each one too. The two agreed on every single answer.
+2. **A real AI, tested like a new hire.** An AI assistant that had never seen the design answered 13 engineering questions using only CONSTRUKT's plug-in, and got all 13 right. Its first attempt missed one because our tool's wording was ambiguous, so we fixed the tool rather than the test.
+3. **Speed on something big.** A design with 8 million shapes is ready to search in about 3 seconds, and each question takes about 35 millionths of a second.
+
 ## Keeping it safe
 
 CONSTRUKT opens files that might come from anyone, so a few simple rules are built in:
@@ -125,7 +143,7 @@ CONSTRUKT opens files that might come from anyone, so a few simple rules are bui
 - **It only looks, never touches.** Reading and searching a design never changes the file.
 - **Bad files get a polite "no," not a crash.** If a file is damaged or deliberately broken, CONSTRUKT says what's wrong and where. We test this by feeding it tens of thousands of scrambled files on every change.
 - **It won't be tricked into endless work.** A tiny file can say "repeat this a thousand times, inside something repeated a thousand times, inside..." and describe more shapes than any computer can hold. CONSTRUKT counts as it goes and stops with a clear message once a sensible limit is passed.
-- **AI agents only see what you allow.** When the agent plug-in is finished, it will only open the files you name when you start it.
+- **AI agents only see what you allow.** The agent plug-in only opens the files you name when you start it. The agent can't ask for any other file.
 
 See [SECURITY.md](../SECURITY.md) for the details.
 
@@ -135,4 +153,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading GDSII) and 3 (the map) work today. Next up is a plug-in for AI agents (the MCP server), followed by the wiring diagram and the catalog. See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading GDSII) and 3 (the map) work today, and so does the plug-in that lets AI agents use them. Next up are the wiring diagram (step 4) and the catalog (step 5). See the [roadmap in the main README](../README.md#roadmap).

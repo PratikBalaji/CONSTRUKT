@@ -52,6 +52,16 @@ Early but real: the GDSII reader, the exact geometry index and the MCP server fo
 | `construkt-mcp` | MCP server exposing read-only layout tools to AI agents |
 | `construkt-cli` | `construkt` command line tool (`info`, `query`, `mcp`) |
 
+## Benchmarks
+
+Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells placed in rows, about 224k shapes. Details and reproduction steps are in [benchmarks/](benchmarks/README.md).
+
+| | Result |
+| --- | --- |
+| Region queries vs. an independent oracle (gdstk + shapely) | **12,000 / 12,000 exact matches**, 100% precision and recall |
+| AI agent answering engineering questions via MCP only | **13 / 13 correct** (Claude Sonnet) |
+| 8.1 M-shape design | indexed in 3.2 s, **35 µs** median query |
+
 ## Use it from your AI agent
 
 ```sh
@@ -90,7 +100,7 @@ cargo run -p construkt-cli -- query crates/construkt-gds/tests/fixtures/gdstk_in
 5. Embedding pipeline and hybrid retrieval (vector + spatial + graph)
 6. LLM-facing query API that cites source coordinates
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
-8. Public benchmark of layout and netlist questions on open designs (SKY130)
+8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout; netlist questions to follow
 9. OASIS reader
 
 ## License
