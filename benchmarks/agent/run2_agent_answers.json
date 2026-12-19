@@ -1,0 +1,15 @@
+[
+{"id":1,"answer":439,"tool_calls":["list_layouts"],"reasoning":"Layout summary reports 439 cells."},
+{"id":2,"answer":"TOP","tool_calls":["list_layouts"],"reasoning":"top_cell field."},
+{"id":3,"answer":224368,"tool_calls":["list_layouts"],"reasoning":"Shapes 199712 plus labels 24656."},
+{"id":4,"answer":[280.8,200.72],"tool_calls":["list_layouts"],"reasoning":"Bounds 0,-0.24 to 280.8,200.48."},
+{"id":5,"answer":4,"tool_calls":["describe_cell"],"reasoning":"TOP has 4 ROWS, each ROWS places inv_1 once."},
+{"id":6,"answer":44,"tool_calls":["describe_cell"],"reasoning":"describe_cell polygons count."},
+{"id":7,"answer":["ROWS"],"tool_calls":["describe_cell"],"reasoning":"used_by of inv_1."},
+{"id":8,"answer":1968,"tool_calls":["find_labels"],"reasoning":"2000 substring matches minus 16 LOWLVPWR, 12 VPWRIN, 4 tapvpwrvgnd_1."},
+{"id":9,"answer":7,"tool_calls":["query_region"],"reasoning":"total from query."},
+{"id":10,"answer":12,"tool_calls":["query_region"],"reasoning":"total from query."},
+{"id":11,"answer":7,"tool_calls":["query_region"],"reasoning":"total from query."},
+{"id":12,"answer":"sky130_fd_sc_hd__a21bo_4","tool_calls":["query_region"],"reasoning":"Point query on 65/20 returned this cell."},
+{"id":13,"answer":0,"tool_calls":["query_region"],"reasoning":"No poly shapes in region."}
+]

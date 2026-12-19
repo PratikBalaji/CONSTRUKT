@@ -20,4 +20,5 @@ construkt-core = { path = "../construkt-core" }
 construkt-gds = { path = "../construkt-gds" }
 construkt-index = { version = "0.0.1", path = "../construkt-index" }
 construkt-mcp = { version = "0.0.1", path = "../construkt-mcp" }
+serde_json = "1"
 tokio = { version = "1", features = ["rt"] }

@@ -50,11 +50,11 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 
 | Tool | Inputs | Returns |
 | --- | --- | --- |
-| `list_layouts` | none | Each loaded layout's name, file, top cell, units, bounds, shape count and shapes per layer |
+| `list_layouts` | none | Each loaded layout's name, file, top cell, units, bounds, shape and label counts, and items per layer |
 | `list_cells` | `layout`, optional `name_contains`, `limit` | Cells with element and reference counts |
 | `describe_cell` | `layout`, `cell` | Shapes per layer, labels, child cells (with copy counts), parent cells |
 | `query_region` | `layout`, `x0`, `y0`, `x1`, `y1` (user units), optional `layers` (`["68/20"]`), `limit` | Shapes touching the region, with exact geometry, cell and instance path |
-| `find_labels` | `layout`, `text`, optional `limit` | Labels containing the text, with position and instance path |
+| `find_labels` | `layout`, `text`, optional `exact`, `limit` | Labels containing the text, with position and instance path |
 
 All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default). Each response includes the total so the agent knows when there are more.
 
