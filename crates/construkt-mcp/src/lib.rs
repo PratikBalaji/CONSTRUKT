@@ -1,11 +1,13 @@
 //! An [MCP](https://modelcontextprotocol.io) server that lets AI agents
-//! query chip layouts through CONSTRUKT.
+//! query chip designs through CONSTRUKT.
 //!
-//! The server is started with a fixed list of layout files. Agents refer to
-//! layouts by a short name (the file stem) and can never ask the server to
-//! open another path. All tools are read-only and results are capped in size.
+//! The server is started with a fixed list of layout (GDSII) and netlist
+//! (Verilog, SPICE) files. Agents refer to layouts by a short name (the file
+//! stem) and can never ask the server to open another path. All netlist
+//! files together form one design. All tools are read-only and results are
+//! capped in size.
 //!
-//! Tools:
+//! Layout tools:
 //!
 //! | Tool | What it answers |
 //! | --- | --- |
@@ -14,7 +16,18 @@
 //! | `describe_cell` | What one block contains and which blocks it uses |
 //! | `query_region` | Which shapes touch a region, with exact geometry and instance paths |
 //! | `find_labels` | Where a text label (pin or net name) appears |
+//!
+//! Netlist tools:
+//!
+//! | Tool | What it answers |
+//! | --- | --- |
+//! | `netlist_summary` | The design's top module, size, pins and most used cells |
+//! | `describe_net` | Every pin on a net, and which ones drive it |
+//! | `describe_instance` | A cell's pins and the net on each |
+//! | `find_nets` / `find_instances` | Nets or cells whose name contains some text |
+//! | `trace_connection` | The shortest chain of nets linking two cells |
 
+mod netlist_tools;
 mod tools;
 
 use std::collections::BTreeMap;
@@ -22,7 +35,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use construkt_gds::Library;
+use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
+use construkt_netlist::{Format, Warning};
 use rmcp::ServiceExt as _;
 
 pub use tools::Server;
@@ -35,12 +50,29 @@ pub(crate) struct Layout {
     pub index: LayoutIndex,
 }
 
+/// The netlist design loaded at startup: all netlist files, joined.
+#[derive(Debug)]
+pub(crate) struct Design {
+    pub files: Vec<String>,
+    pub graph: Connectivity,
+    pub warnings: Vec<Warning>,
+}
+
+/// Choices for [`load`].
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Top cell to flatten in every layout. Default: each layout's only top cell.
+    pub layout_top: Option<String>,
+    /// Top module of the netlist design. Default: its only top module.
+    pub netlist_top: Option<String>,
+}
+
 /// Why the server could not start.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum StartError {
-    /// No layout files were given.
-    NoLayouts,
+    /// No files were given.
+    NoFiles,
     /// A layout could not be read or indexed.
     Layout {
         /// The file.
@@ -48,6 +80,8 @@ pub enum StartError {
         /// What went wrong.
         message: String,
     },
+    /// The netlist files could not be read or connected.
+    Netlist(String),
     /// Two files would get the same name.
     DuplicateName(String),
     /// The MCP transport failed.
@@ -57,7 +91,8 @@ pub enum StartError {
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoLayouts => write!(f, "give at least one layout file"),
+            Self::NoFiles => write!(f, "give at least one layout or netlist file"),
+            Self::Netlist(message) => write!(f, "netlist: {message}"),
             Self::Layout { path, message } => write!(f, "{}: {message}", path.display()),
             Self::DuplicateName(name) => write!(
                 f,
@@ -70,20 +105,39 @@ impl std::fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// Reads and indexes `paths`, using `top` as the top cell where given, or
-/// each library's only top cell otherwise.
+/// Loads `paths`: GDSII layouts are indexed one by one, and netlist files
+/// (recognized by extension, see [`Format::from_path`]) are joined into one
+/// design.
 ///
 /// # Errors
 ///
-/// Fails if no paths are given, if a file cannot be read or indexed, if a
-/// library has several top cells and `top` is not set, or if two files share
-/// a name.
-pub fn load_layouts(paths: &[PathBuf], top: Option<&str>) -> Result<Server, StartError> {
+/// Fails if no paths are given, if a file cannot be read, indexed or
+/// connected, if a top cell or module is ambiguous and not chosen in
+/// `options`, or if two layouts share a name.
+pub fn load(paths: &[PathBuf], options: &Options) -> Result<Server, StartError> {
     if paths.is_empty() {
-        return Err(StartError::NoLayouts);
+        return Err(StartError::NoFiles);
     }
+    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        paths.iter().partition(|p| Format::from_path(p).is_some());
+    let layouts = load_layouts(&layouts, options.layout_top.as_deref())?;
+    let design = if netlists.is_empty() {
+        None
+    } else {
+        Some(Arc::new(load_design(
+            &netlists,
+            options.netlist_top.as_deref(),
+        )?))
+    };
+    Ok(Server::new(Arc::new(layouts), design))
+}
+
+fn load_layouts(
+    paths: &[&PathBuf],
+    top: Option<&str>,
+) -> Result<BTreeMap<String, Layout>, StartError> {
     let mut layouts = BTreeMap::new();
-    for path in paths {
+    for &path in paths {
         let fail = |message: String| StartError::Layout {
             path: path.clone(),
             message,
@@ -108,7 +162,29 @@ pub fn load_layouts(paths: &[PathBuf], top: Option<&str>) -> Result<Server, Star
             },
         );
     }
-    Ok(Server::new(Arc::new(layouts)))
+    Ok(layouts)
+}
+
+fn load_design(paths: &[&PathBuf], top: Option<&str>) -> Result<Design, StartError> {
+    let netlist =
+        construkt_netlist::read_design(paths).map_err(|e| StartError::Netlist(e.to_string()))?;
+    let graph = Connectivity::build(&netlist, top).map_err(|e| {
+        let hint = if matches!(e, construkt_graph::GraphError::AmbiguousTop(_)) {
+            " (use --netlist-top)"
+        } else {
+            ""
+        };
+        StartError::Netlist(format!("{e}{hint}"))
+    })?;
+    Ok(Design {
+        files: paths
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect(),
+        graph,
+        warnings: netlist.warnings,
+    })
 }
 
 /// Serves `server` over standard input and output until the client disconnects.

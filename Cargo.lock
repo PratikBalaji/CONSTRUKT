@@ -165,8 +165,10 @@ dependencies = [
  "clap",
  "construkt-core",
  "construkt-gds",
+ "construkt-graph",
  "construkt-index",
  "construkt-mcp",
+ "construkt-netlist",
  "serde_json",
  "tokio",
 ]
@@ -185,6 +187,9 @@ dependencies = [
 [[package]]
 name = "construkt-graph"
 version = "0.0.1"
+dependencies = [
+ "construkt-netlist",
+]
 
 [[package]]
 name = "construkt-index"
@@ -202,12 +207,18 @@ version = "0.0.1"
 dependencies = [
  "construkt-core",
  "construkt-gds",
+ "construkt-graph",
  "construkt-index",
+ "construkt-netlist",
  "rmcp",
  "serde",
  "serde_json",
  "tokio",
 ]
+
+[[package]]
+name = "construkt-netlist"
+version = "0.0.1"
 
 [[package]]
 name = "cpufeatures"

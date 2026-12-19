@@ -18,7 +18,9 @@ workspace = true
 clap = { version = "4", features = ["derive"] }
 construkt-core = { path = "../construkt-core" }
 construkt-gds = { path = "../construkt-gds" }
+construkt-graph = { path = "../construkt-graph" }
 construkt-index = { version = "0.0.1", path = "../construkt-index" }
 construkt-mcp = { version = "0.0.1", path = "../construkt-mcp" }
+construkt-netlist = { path = "../construkt-netlist" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt"] }

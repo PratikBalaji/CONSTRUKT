@@ -1,6 +1,6 @@
 # Benchmarks
 
-Does CONSTRUKT give the **right** answers on real chip layouts, is it **fast**, and can an **AI agent** use it to answer real questions? These benchmarks check all three on open-source silicon: the [SkyWater SKY130](https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd) high-density standard cell library, which is used in real tape-outs.
+Does CONSTRUKT give the **right** answers on real chip layouts and netlists, is it **fast**, and can an **AI agent** use it to answer real questions? These benchmarks check all three on open-source silicon: the [SkyWater SKY130](https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd) high-density standard cell library, which is used in real tape-outs, and a SKY130 chip netlist from Efabless' [Caravel user project](https://github.com/efabless/caravel_user_project).
 
 Results below are from December 2026 on a 4-core cloud VM (Linux, 15 GB RAM), CONSTRUKT at the commit that added this folder. To reproduce everything, run `./run.sh`.
 
@@ -56,12 +56,31 @@ This is the end-to-end test. Can an AI agent that knows nothing about the design
 
 Both runs taught us something about tool design. Besides the count fix, the agent had to subtract look-alike labels (`VPWRIN`, `LOWLVPWR`) to count labels exactly equal to `VPWR`, so `find_labels` gained an `exact` option.
 
+## 4. Netlist connectivity against an independent library
+
+The design is the gate-level netlist of Caravel's example user project: a wrapper module plus the placed-and-routed `user_proj_example` block, with **487,167** cell instances (most are fill, tap and decap cells) and **1,812,541** pins. Loading it exercises hierarchy, buses, escaped names and power nets.
+
+[`netlist/accuracy.py`](netlist/accuracy.py) flattens the design twice, once with CONSTRUKT and once with **SpyDrNet** (an open-source netlist library from BYU), then compares the answer to "which pins share a wire?" for every pin. The two must split the pins into exactly the same groups.
+
+| Check | Result |
+| --- | --- |
+| Pins found | 1,812,541 vs 1,812,541 |
+| Connected nets with identical pin sets | **760 / 760** |
+| Load and flatten time | **1.7 s** (CONSTRUKT: 1.2 s parse + 0.5 s graph) vs 70 s (SpyDrNet) |
+| Peak memory | about 1 GB |
+
+Two spelling differences had to be bridged in the comparison script, not in CONSTRUKT: SpyDrNet keeps the leading backslash of escaped names (`\clkbuf_0_counter.clk`), and it models `assign` statements as pseudo-cells instead of plain wires.
+
+The SPICE and CDL readers were checked on all of `sky130_fd_sc_hd`: all 437 `.spice` files (8,349 devices) and all 437 `.cdl` files (5,410 devices, with pin directions from `*.PININFO`) parse with no errors or warnings. The device counts match a plain line count of each file. All 2,218 Verilog files in the library also parse. The behavioral models produce expected warnings for skipped simulation-only code.
+
+**Honest limit:** memory is about 600 bytes per pin today, because every pin and path is stored as its own string. Sharing repeated names is an easy future win.
+
 ## Reproducing
 
 ```sh
-./benchmarks/run.sh            # accuracy + speed (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed, netlist accuracy (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.
 
-SKY130 cell layouts are © SkyWater Technology Foundry and Google, used under the Apache-2.0 license. The library is downloaded at a pinned revision and not stored in this repository.
+SKY130 cell layouts are © SkyWater Technology Foundry and Google, used under the Apache-2.0 license. The Caravel user project netlist is © Efabless Corporation, Apache-2.0. Both are downloaded at pinned revisions and not stored in this repository.
