@@ -152,3 +152,23 @@ M8 VDD B Y VDD pfet
     let nor = &prints.iter().find(|(n, _)| n == "lib__nor2_1").unwrap().1;
     assert!(nand.compare(nand2).score > nand.compare(nor).score);
 }
+
+#[test]
+fn assign_aliases_count_as_one_wire() {
+    let read = |text: &str| {
+        let netlist = construkt_netlist::parse_verilog(text).unwrap();
+        construkt_embed::module_fingerprints(&netlist)
+            .into_iter()
+            .find(|(name, _)| name == "top")
+            .unwrap()
+            .1
+    };
+    let direct = read("module top(a, y); input a; output y; inv u(.A(a), .Y(y)); endmodule");
+    let aliased = read(
+        "module top(a, y); input a; output y; wire n; inv u(.A(a), .Y(n)); assign y = n; endmodule",
+    );
+    let dangling =
+        read("module top(a, y); input a; output y; wire n; inv u(.A(a), .Y(n)); endmodule");
+    assert!((direct.compare(&aliased).score - 1.0).abs() < 1e-6);
+    assert!(direct.compare(&dangling).score < 0.99);
+}

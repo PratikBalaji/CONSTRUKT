@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use construkt_graph::{Connectivity, Direction, InstId};
-use construkt_netlist::{Netlist, Pin};
+use construkt_netlist::{Module, Netlist, Pin};
 
 use crate::{add_hashed, soft, Fingerprint};
 
@@ -53,12 +53,14 @@ pub fn function_name(master: &str) -> &str {
 /// Counts are used as proportions, so a cell with four parallel fingers
 /// (a stronger drive) still resembles its single-finger sibling.
 #[must_use]
-pub fn module_fingerprints(netlist: &Netlist) -> Vec<(String, Fingerprint)> {
+pub fn module_fingerprints<'a>(netlist: &'a Netlist) -> Vec<(String, Fingerprint)> {
     netlist
         .modules
         .iter()
         .filter(|m| !m.instances.is_empty())
         .map(|module| {
+            let canon = alias_roots(module);
+            let canonical = |net: &'a str| -> &'a str { canon.get(net).copied().unwrap_or(net) };
             let mut parts = vec![0.0; BUCKETS];
             // For each net: the kinds of terminal on it, like "nfet_01v8.sd".
             let mut terminals: HashMap<&str, Vec<String>> = HashMap::new();
@@ -69,7 +71,7 @@ pub fn module_fingerprints(netlist: &Netlist) -> Vec<(String, Fingerprint)> {
                     let kind = format!("{function}.{}", terminal_role(function, &connection.pin));
                     for net in &connection.nets {
                         terminals
-                            .entry(net.as_str())
+                            .entry(canonical(net.as_str()))
                             .or_default()
                             .push(kind.clone());
                     }
@@ -78,7 +80,7 @@ pub fn module_fingerprints(netlist: &Netlist) -> Vec<(String, Fingerprint)> {
             let port_bits: HashSet<&str> = module
                 .ports
                 .iter()
-                .flat_map(|p| p.bits.iter().map(String::as_str))
+                .flat_map(|p| p.bits.iter().map(|b| canonical(b.as_str())))
                 .collect();
             let mut nets = vec![0.0; NET_BUCKETS];
             let mut net_kinds = vec![0.0; NET_BUCKETS];
@@ -103,7 +105,7 @@ pub fn module_fingerprints(netlist: &Netlist) -> Vec<(String, Fingerprint)> {
                 .ports
                 .iter()
                 .flat_map(|p| &p.bits)
-                .map(|bit| terminals.get(bit.as_str()).map_or(0, Vec::len))
+                .map(|bit| terminals.get(canonical(bit.as_str())).map_or(0, Vec::len))
                 .collect();
             reach.sort_unstable_by(|a, b| b.cmp(a));
             let mut fanout = vec![0.0; PORT_SLOTS];
@@ -128,6 +130,45 @@ pub fn module_fingerprints(netlist: &Netlist) -> Vec<(String, Fingerprint)> {
                     .with_block("pins", 1.0, pins),
             )
         })
+        .collect()
+}
+
+/// For nets joined by `assign a = b;`, maps each name to one shared
+/// representative, so that an aliased wire counts as the single wire it is.
+/// Names without aliases are left out of the map.
+fn alias_roots(module: &Module) -> HashMap<&str, &str> {
+    fn find<'a>(parent: &mut HashMap<&'a str, &'a str>, x: &'a str) -> &'a str {
+        let mut root = x;
+        while let Some(&p) = parent.get(root) {
+            if p == root {
+                break;
+            }
+            root = p;
+        }
+        // Point everything on the way straight at the root, so long alias
+        // chains stay fast.
+        let mut at = x;
+        while at != root {
+            let next = parent[at];
+            parent.insert(at, root);
+            at = next;
+        }
+        root
+    }
+    let mut parent: HashMap<&str, &str> = HashMap::new();
+    for (a, b) in &module.aliases {
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        if ra != rb {
+            // The smaller name wins, so the result does not depend on order.
+            let (root, child) = if ra < rb { (ra, rb) } else { (rb, ra) };
+            parent.insert(child, root);
+            parent.entry(root).or_insert(root);
+        }
+    }
+    let names: Vec<&str> = parent.keys().copied().collect();
+    names
+        .into_iter()
+        .map(|n| (n, find(&mut parent, n)))
         .collect()
 }
 

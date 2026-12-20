@@ -71,7 +71,7 @@ pub fn answer(files: &[PathBuf], question: &Question, s: &Settings) -> Result<St
             let graph = connect(netlist(&inputs)?, s)?;
             instances(&graph, path, s.limit, s.max_fanout)
         }
-        Question::Name(text) => names(&inputs, text, s),
+        Question::Name(text) => Ok(names(&inputs, text, s)),
     }
 }
 
@@ -195,7 +195,7 @@ fn instances(
     ))
 }
 
-fn names(inputs: &Inputs, text: &str, s: &Settings) -> Result<String, String> {
+fn names(inputs: &Inputs, text: &str, s: &Settings) -> String {
     let matcher = NameMatcher::new(text);
     let mut found: Vec<(f32, String, String)> = Vec::new();
     let mut collect = |kind: String, names: Vec<&str>| {
@@ -207,20 +207,28 @@ fn names(inputs: &Inputs, text: &str, s: &Settings) -> Result<String, String> {
         let cells = library.cells.iter().map(|c| c.name.as_str()).collect();
         collect(format!("cell in {layout}"), cells);
     }
+    // Nets and instances need the design flattened from one top module. A
+    // plain cell library has many modules and no single top, so module
+    // names are still searched and the rest is skipped with a note.
+    let mut note = None;
     if let Some(design) = &inputs.design {
         collect(
             "module".to_owned(),
             design.modules.iter().map(|m| m.name.as_str()).collect(),
         );
-        let graph = connect(design, s)?;
-        collect(
-            "net".to_owned(),
-            graph.nets().iter().map(|n| n.name.as_str()).collect(),
-        );
-        collect(
-            "instance".to_owned(),
-            graph.instances().iter().map(|l| l.path.as_str()).collect(),
-        );
+        match connect(design, s) {
+            Ok(graph) => {
+                collect(
+                    "net".to_owned(),
+                    graph.nets().iter().map(|n| n.name.as_str()).collect(),
+                );
+                collect(
+                    "instance".to_owned(),
+                    graph.instances().iter().map(|l| l.path.as_str()).collect(),
+                );
+            }
+            Err(e) => note = Some(format!("note: nets and instances not searched: {e}")),
+        }
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.2.len().cmp(&b.2.len())));
     found.truncate(s.limit);
@@ -230,7 +238,10 @@ fn names(inputs: &Inputs, text: &str, s: &Settings) -> Result<String, String> {
     for (score, kind, name) in &found {
         let _ = writeln!(out, "  {score:.3}  {kind:<14} {name}");
     }
-    Ok(out)
+    if let Some(note) = note {
+        let _ = writeln!(out, "{note}");
+    }
+    out
 }
 
 /// Formats matches with their overall score and a per-aspect breakdown.
@@ -290,6 +301,31 @@ mod tests {
         assert!(
             names.lines().nth(1).unwrap().ends_with("q_reg_1_"),
             "{names}"
+        );
+    }
+
+    #[test]
+    fn names_in_a_library_without_one_top() {
+        let settings = Settings {
+            top: None,
+            limit: 10,
+            max_fanout: 50,
+        };
+        // Two independent cells: no single top module.
+        let dir = std::env::temp_dir().join(format!("construkt-similar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = dir.join("lib.cdl");
+        std::fs::write(
+            &lib,
+            ".SUBCKT inv_1 A Y\nM1 Y A 0 0 nfet\n.ENDS\n.SUBCKT buf_1 A X\nM1 X A 0 0 nfet\n.ENDS\n",
+        )
+        .unwrap();
+        let found = answer(&[lib], &Question::Name("inv 1".into()), &settings).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.contains("module         inv_1"), "{found}");
+        assert!(
+            found.contains("note: nets and instances not searched"),
+            "{found}"
         );
     }
 
