@@ -11,26 +11,43 @@ use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use serde::{Deserialize, Serialize};
 
-use crate::Layout;
+use rmcp::handler::server::router::tool::ToolRouter;
+
+use crate::{Design, Layout};
 
 /// Hard cap on items returned by any tool, whatever the agent asks for.
-const MAX_RESULTS: usize = 1000;
+pub(crate) const MAX_RESULTS: usize = 1000;
 /// Items returned when the agent does not say.
 const DEFAULT_RESULTS: usize = 100;
 
 const INSTRUCTIONS: &str = "\
-CONSTRUKT answers questions about chip layouts using the original design \
-files, with exact geometry. Coordinates are in user units, usually \
-micrometers. Layers are written LAYER/DATATYPE, e.g. \"68/20\". Start with \
-list_layouts to see what is loaded. Every shape comes with an instance path \
-such as TOP/INV#e1[3,1]: the cell names from the top down, the reference \
-element index (#e1) and, for arrays, the column and row. Cite these paths \
-and coordinates in answers so engineers can verify them.";
+CONSTRUKT answers questions about chip designs using the original design \
+files. Layout tools (list_layouts first) give exact geometry: coordinates \
+are in user units, usually micrometers; layers are written LAYER/DATATYPE, \
+e.g. \"68/20\"; every shape comes with an instance path such as \
+TOP/INV#e1[3,1] (cell names from the top down, the reference element index \
+and, for arrays, the column and row). Netlist tools (netlist_summary first) \
+give connectivity: which cell pins share each net, which pins drive it, and \
+how two cells are linked; instance paths there look like u_core/_123_. \
+Cite paths, net names and coordinates in answers so engineers can verify \
+them.";
 
-/// The MCP server: a fixed set of layouts loaded at startup.
-#[derive(Debug, Clone)]
+/// The MCP server: a fixed set of layouts and an optional netlist design,
+/// loaded at startup.
+#[derive(Clone)]
 pub struct Server {
     layouts: Arc<BTreeMap<String, Layout>>,
+    pub(crate) design: Option<Arc<Design>>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("layouts", &self.layouts.keys().collect::<Vec<_>>())
+            .field("design", &self.design.as_ref().map(|d| d.graph.top()))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Parameters for `list_cells`.
@@ -210,12 +227,18 @@ pub struct ShapeList {
     pub shapes: Vec<ShapeHit>,
 }
 
-#[tool_router]
 impl Server {
-    pub(crate) fn new(layouts: Arc<BTreeMap<String, Layout>>) -> Self {
-        Self { layouts }
+    pub(crate) fn new(layouts: Arc<BTreeMap<String, Layout>>, design: Option<Arc<Design>>) -> Self {
+        Self {
+            layouts,
+            design,
+            tool_router: Self::layout_router() + Self::netlist_router(),
+        }
     }
+}
 
+#[tool_router(router = layout_router)]
+impl Server {
     fn layout(&self, name: &str) -> Result<&Layout, ErrorData> {
         self.layouts.get(name).ok_or_else(|| {
             let known: Vec<&str> = self.layouts.keys().map(String::as_str).collect();
@@ -488,7 +511,7 @@ impl Server {
 
 // The macro generates `async` trait methods that complete immediately.
 #[allow(clippy::unused_async_trait_impl)]
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -497,7 +520,7 @@ impl ServerHandler for Server {
     }
 }
 
-fn cap(limit: Option<usize>) -> usize {
+pub(crate) fn cap(limit: Option<usize>) -> usize {
     limit.unwrap_or(DEFAULT_RESULTS).min(MAX_RESULTS)
 }
 

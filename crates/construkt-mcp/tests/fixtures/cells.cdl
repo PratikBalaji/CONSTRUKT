@@ -1,0 +1,12 @@
+* Cell definitions in CDL. Loaded next to Verilog, they give pin directions.
+.SUBCKT sky130_fd_sc_hd__inv_1 A VGND VNB VPB VPWR Y
+*.PININFO A:I Y:O VGND:I VNB:I VPB:I VPWR:I
+MMIN1 Y A VGND VNB nfet_01v8 w=0.65 l=0.15
+MMIP1 Y A VPWR VPB pfet_01v8_hvt w=1.0 l=0.15
+.ENDS
+.SUBCKT sky130_fd_sc_hd__dfrtp_1 CLK D RESET_B VGND VNB VPB VPWR Q
+*.PININFO CLK:I D:I RESET_B:I Q:O VGND:I VNB:I VPB:I VPWR:I
+.ENDS
+.SUBCKT sky130_fd_sc_hd__xor2_1 A B VGND VNB VPB VPWR X
+*.PININFO A:I B:I X:O VGND:I VNB:I VPB:I VPWR:I
+.ENDS

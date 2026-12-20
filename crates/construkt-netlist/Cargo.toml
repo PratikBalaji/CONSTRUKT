@@ -1,0 +1,13 @@
+[package]
+name = "construkt-netlist"
+description = "Verilog and SPICE netlist readers for CONSTRUKT."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

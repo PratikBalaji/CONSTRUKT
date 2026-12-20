@@ -2,9 +2,17 @@
 
 **Cell:** A reusable building block in a chip layout, such as a single logic gate or memory bit. Cells can contain other cells.
 
+**CDL:** A flavor of SPICE used by chip-design tools to describe cells transistor by transistor. It can also say which pins are inputs and outputs.
+
+**Driver:** The pin that sends a signal onto a net (an output). The other pins on the net only receive it.
+
 **Embedding:** A list of numbers that captures what something is "like." Similar things have similar embeddings, which lets a computer search by meaning instead of exact words.
 
 **GDSII:** The long-standing standard file format for chip layouts. It stores shapes, layers, and cells in a compact binary form.
+
+**Fanout:** How many pins a net connects. Power, ground and clock nets have huge fanouts.
+
+**Gate-level netlist:** A netlist made of real logic cells (inverters, flip-flops and so on), as written by synthesis and place-and-route tools.
 
 **Hierarchy:** The way a chip is built from blocks that contain smaller blocks, like a city made of neighborhoods made of houses.
 
@@ -24,6 +32,12 @@
 
 **OASIS:** A newer, more compact layout format designed as a successor to GDSII for very large designs.
 
+**Pin:** A connection point on a cell, such as the input `A` or output `Y` of an inverter.
+
 **R-tree:** A data structure that organizes shapes by location so you can quickly find everything inside or near a given area.
 
 **RAG (retrieval-augmented generation):** A technique where an AI first looks up relevant facts, then writes its answer based on those facts instead of from memory alone.
+
+**SPICE:** A text format that lists circuit parts (transistors, resistors and so on) and the nets joining them. Originally made for circuit simulation.
+
+**Verilog:** A language for describing chips. A *structural* or *gate-level* Verilog file is simply a netlist: which cells are used and how they are wired.

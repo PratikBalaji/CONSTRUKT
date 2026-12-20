@@ -1,6 +1,6 @@
 # Using CONSTRUKT from an AI agent (MCP)
 
-CONSTRUKT ships an [MCP](https://modelcontextprotocol.io) server, so any agent that supports MCP (Claude Code, Claude Desktop, Cursor and many others) can ask exact questions about your layouts. It runs on your machine and talks to the agent over standard input/output. There's nothing to host and no API key.
+CONSTRUKT ships an [MCP](https://modelcontextprotocol.io) server, so any agent that supports MCP (Claude Code, Claude Desktop, Cursor and many others) can ask exact questions about your layouts and netlists. It runs on your machine and talks to the agent over standard input/output. There's nothing to host and no API key.
 
 ## 1. Install
 
@@ -33,7 +33,15 @@ claude mcp add construkt -- construkt mcp /absolute/path/to/chip.gds
 }
 ```
 
-You can list several files. Each one is available to the agent under its file name without the extension (`chip.gds` becomes `chip`). If a file has more than one top cell, add `"--top", "CELL_NAME"`.
+You can list several files. Each layout is available to the agent under its file name without the extension (`chip.gds` becomes `chip`). If a layout has more than one top cell, add `"--top", "CELL_NAME"`.
+
+To add the wiring, list the netlist files too: gate-level Verilog (`.v`) and, optionally, the cell library as SPICE or CDL (`.sp`, `.spice`, `.cdl`) so the agent knows which pins are outputs. All netlist files together form one design:
+
+```sh
+claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*.cdl
+```
+
+If more than one module could be the top of the netlist, add `"--netlist-top", "MODULE_NAME"`.
 
 ## 3. Ask questions
 
@@ -43,6 +51,8 @@ For example:
 - "Which shapes on metal 1 (68/20) touch the point (1.5 µm, 4 µm)?"
 - "Where is the label VDD, and which instances does it sit in?"
 - "What does the cell INV contain, and who uses it?"
+- "What drives the net `n42`, and what else is on it?"
+- "How is `u_alu/_123_` connected to `u_regs/_77_`?"
 
 The agent picks the right tools itself and cites instance paths such as `TOP/INV#e1[3,1]`, so you can check every answer in KLayout or your own tools.
 
@@ -55,12 +65,18 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `describe_cell` | `layout`, `cell` | Shapes per layer, labels, child cells (with copy counts), parent cells |
 | `query_region` | `layout`, `x0`, `y0`, `x1`, `y1` (user units), optional `layers` (`["68/20"]`), `limit` | Shapes touching the region, with exact geometry, cell and instance path |
 | `find_labels` | `layout`, `text`, optional `exact`, `limit` | Labels containing the text, with position and instance path |
+| `netlist_summary` | none | Top module, number of cells and nets, top-level pins, most used cells, skipped constructs |
+| `describe_net` | `net` (name or alias), optional `limit` | All names of the net, whether it's a top-level pin, its drivers, and every cell pin on it |
+| `describe_instance` | `instance` (path such as `u_core/_123_`) | Cell type and, for each pin, its direction, net and that net's pin count |
+| `find_nets` | `pattern`, optional `limit` | Nets whose name or alias contains the text |
+| `find_instances` | `pattern`, optional `limit` | Instances whose path or cell type contains the text |
+| `trace_connection` | `from`, `to`, optional `max_fanout` (default 50) | The shortest chain of nets and cells linking two instances, skipping nets busier than `max_fanout` |
 
 All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default). Each response includes the total so the agent knows when there are more.
 
 ## Safety
 
-- The agent can only use layouts you list when starting the server. It cannot pass file paths.
+- The agent can only use files you list when starting the server. It cannot pass file paths, and netlist `include` lines are never followed.
 - Every tool is read-only. Nothing is written to disk.
 - No network access and no telemetry.
 - Hostile files are refused at startup by the same limits as the rest of CONSTRUKT (see [SECURITY.md](../SECURITY.md)).

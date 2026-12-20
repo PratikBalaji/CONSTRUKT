@@ -12,8 +12,9 @@ CONSTRUKT reads design files that may come from anyone, so it keeps a small set 
 
 - **Local only.** CONSTRUKT makes no network connections and collects no telemetry. Your designs never leave your machine.
 - **Read-only.** Reading, indexing and querying never modify your files. Only the explicit `construkt_gds::write` / `write_file` APIs write anything, and only where you tell them to.
-- **No crashes on bad input.** Malformed files return an error with the byte offset of the problem instead of panicking. This is tested against tens of thousands of corrupted and random files on every CI run. The code base forbids `unsafe`.
-- **No "GDS bombs."** A tiny file can describe billions of shapes (arrays of arrays of arrays). Index building enforces limits on shape count, placements, nesting depth and coordinate range (see `BuildLimits`) and fails fast when they are exceeded.
+- **No crashes on bad input.** Malformed files return an error saying where the problem is (byte offset or line) instead of panicking. This is tested against tens of thousands of corrupted and random files on every CI run. The code base forbids `unsafe`.
+- **Only the files you name.** Netlist `include` / `.include` / `.lib` directives are never followed; they are reported as warnings.
+- **No "GDS bombs."** A tiny file can describe billions of shapes (arrays of arrays of arrays). Index building enforces limits on shape count, placements, nesting depth and coordinate range (see `BuildLimits`) and fails fast when they are exceeded. Netlists get the same treatment: limits on flattened instances, module expansions and hierarchy depth, a 2 GiB file size cap, and bus or constant widths over 65,536 bits are not expanded.
 - **Scoped access for AI agents.** The MCP server only serves the files you name when you start it. Agents refer to them by name and cannot pass file paths. All its tools are read-only and cap their results.
 
 These are deliberately minimal. If you think one is missing, please open an issue.

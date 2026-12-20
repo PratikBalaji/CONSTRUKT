@@ -1,2 +1,4 @@
 gdstk==1.0.3
 shapely==2.2.0
+spydrnet==1.13.0
+requests==2.34.2

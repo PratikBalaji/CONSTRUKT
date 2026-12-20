@@ -1,5 +1,7 @@
 //! The `construkt` command line tool.
 
+mod netlist;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -46,17 +48,54 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Run an MCP server so AI agents can query these layouts.
+    /// Explore a netlist: what is on a net, what a cell connects to, and
+    /// how two cells are linked.
     ///
-    /// The agent can only see the files listed here. Speaks MCP over
-    /// standard input/output; add it to your agent's MCP configuration.
-    Mcp {
-        /// GDSII files to serve. Agents refer to them by file name without extension.
+    /// Give Verilog (.v) and/or SPICE (.sp, .spice, .cdl) files. With both,
+    /// the Verilog is the design and the SPICE files are its cell library
+    /// (pin names and directions). With no question, prints a summary.
+    Netlist {
+        /// Netlist files to read.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Top cell to flatten in every file. Default: each file's only top cell.
+        /// Top module. Default: the only module nothing else instantiates.
         #[arg(long)]
         top: Option<String>,
+        /// List every pin on this net.
+        #[arg(long, group = "question")]
+        net: Option<String>,
+        /// List the pins and nets of this instance (hierarchical path).
+        #[arg(long, group = "question")]
+        instance: Option<String>,
+        /// Find nets and instances whose names contain this text.
+        #[arg(long, group = "question")]
+        find: Option<String>,
+        /// Show the shortest chain of nets between two instances.
+        #[arg(long, group = "question", num_args = 2, value_names = ["FROM", "TO"])]
+        trace: Option<Vec<String>>,
+        /// For --trace: do not cross nets with more pins than this (power, clocks).
+        #[arg(long, default_value_t = 50)]
+        max_fanout: usize,
+        /// Show at most this many results.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Run an MCP server so AI agents can query these designs.
+    ///
+    /// Give GDSII layouts and/or netlists (Verilog, SPICE). The agent can
+    /// only see the files listed here. Speaks MCP over standard
+    /// input/output; add it to your agent's MCP configuration.
+    Mcp {
+        /// Files to serve. Agents refer to layouts by file name without extension;
+        /// all netlist files together form one design.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Top cell to flatten in every layout. Default: each layout's only top cell.
+        #[arg(long)]
+        top: Option<String>,
+        /// Top module of the netlist design. Default: its only top module.
+        #[arg(long)]
+        netlist_top: Option<String>,
     },
 }
 
@@ -98,11 +137,53 @@ fn run(cli: Cli) -> Result<String, String> {
                 Ok(report_hits(&index, region, layers, limit))
             }
         }
-        Command::Mcp { files, top } => {
-            let server =
-                construkt_mcp::load_layouts(&files, top.as_deref()).map_err(|e| e.to_string())?;
+        Command::Netlist {
+            files,
+            top,
+            net,
+            instance,
+            find,
+            trace,
+            max_fanout,
+            limit,
+        } => {
+            let design = construkt_netlist::read_design(&files).map_err(|e| e.to_string())?;
+            let graph = construkt_graph::Connectivity::build(&design, top.as_deref())
+                .map_err(|e| e.to_string())?;
+            let question = match (net, instance, find, trace) {
+                (Some(n), ..) => netlist::Question::Net(n),
+                (_, Some(i), ..) => netlist::Question::Instance(i),
+                (_, _, Some(f), _) => netlist::Question::Find(f),
+                (_, _, _, Some(t)) => match <[String; 2]>::try_from(t) {
+                    Ok([from, to]) => netlist::Question::Trace(from, to),
+                    Err(_) => return Err("--trace needs two instance paths".to_owned()),
+                },
+                _ => netlist::Question::Summary,
+            };
+            let mut out = netlist::answer(&graph, &question, limit, max_fanout)?;
+            if !design.warnings.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "note: {} construct(s) skipped while reading, first: line {}: {}",
+                    design.warnings.len(),
+                    design.warnings[0].line,
+                    design.warnings[0].message
+                );
+            }
+            Ok(out)
+        }
+        Command::Mcp {
+            files,
+            top,
+            netlist_top,
+        } => {
+            let options = construkt_mcp::Options {
+                layout_top: top,
+                netlist_top,
+            };
+            let server = construkt_mcp::load(&files, &options).map_err(|e| e.to_string())?;
             // Status goes to stderr: stdout carries the MCP protocol.
-            eprintln!("construkt: serving {} layout(s) over MCP", files.len());
+            eprintln!("construkt: serving {} file(s) over MCP", files.len());
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

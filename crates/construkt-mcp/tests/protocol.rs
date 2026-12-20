@@ -22,10 +22,20 @@ fn fixture() -> PathBuf {
     ))
 }
 
+fn netlist_fixtures() -> [PathBuf; 2] {
+    let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+    [dir.join("counter.v"), dir.join("cells.cdl")]
+}
+
 type Client = rmcp::service::RunningService<rmcp::RoleClient, TestClient>;
 
 async fn connect() -> Client {
-    let server = construkt_mcp::load_layouts(&[fixture()], None).unwrap();
+    let mut files = vec![fixture()];
+    files.extend(netlist_fixtures());
+    serve(construkt_mcp::load(&files, &construkt_mcp::Options::default()).unwrap()).await
+}
+
+async fn serve(server: construkt_mcp::Server) -> Client {
     let (server_io, client_io) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
         server
@@ -73,10 +83,16 @@ async fn advertises_read_only_tools() {
         names,
         [
             "describe_cell",
+            "describe_instance",
+            "describe_net",
+            "find_instances",
             "find_labels",
+            "find_nets",
             "list_cells",
             "list_layouts",
-            "query_region"
+            "netlist_summary",
+            "query_region",
+            "trace_connection"
         ]
     );
     for tool in &tools {
@@ -173,5 +189,75 @@ async fn rejects_bad_requests_without_crashing() {
 
     // The server still answers after errors.
     assert!(call(&client, "list_layouts", json!({})).await.is_ok());
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn answers_netlist_questions() {
+    let client = connect().await;
+
+    let summary = call(&client, "netlist_summary", json!({})).await.unwrap();
+    assert_eq!(summary["top"], "counter");
+    assert_eq!(summary["instances"], 4);
+    assert_eq!(summary["total_ports"], 4);
+    assert_eq!(
+        summary["cell_usage"][0],
+        json!({"cell": "sky130_fd_sc_hd__dfrtp_1", "count": 2})
+    );
+
+    let net = call(&client, "describe_net", json!({"net": "q[0]"}))
+        .await
+        .unwrap();
+    assert_eq!(net["top_port"], "output");
+    assert_eq!(net["pin_count"], 3);
+    assert_eq!(
+        net["drivers"],
+        json!([{"instance": "q_reg_0_", "cell": "sky130_fd_sc_hd__dfrtp_1", "pin": "Q", "direction": "output"}])
+    );
+
+    let inst = call(&client, "describe_instance", json!({"instance": "_2_"}))
+        .await
+        .unwrap();
+    assert_eq!(inst["cell"], "sky130_fd_sc_hd__xor2_1");
+    assert_eq!(
+        inst["pins"][2],
+        json!({"pin": "X", "direction": "output", "net": "n2", "net_pins": 2})
+    );
+
+    let nets = call(&client, "find_nets", json!({"pattern": "Q["}))
+        .await
+        .unwrap();
+    assert_eq!(nets["total"], 2);
+    let flops = call(&client, "find_instances", json!({"pattern": "dfrtp"}))
+        .await
+        .unwrap();
+    assert_eq!(flops["total"], 2);
+
+    let trace = call(
+        &client,
+        "trace_connection",
+        json!({"from": "_1_", "to": "q_reg_1_", "max_fanout": 2}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(trace["connected"], true);
+    assert_eq!(trace["hops"].as_array().unwrap().len(), 2);
+    assert_eq!(trace["hops"][1]["instance"], "q_reg_1_");
+
+    let err = call(&client, "describe_net", json!({"net": "nope"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("find_nets"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn netlist_tools_explain_when_no_netlist_is_loaded() {
+    let server = construkt_mcp::load(&[fixture()], &construkt_mcp::Options::default()).unwrap();
+    let client = serve(server).await;
+    let err = call(&client, "netlist_summary", json!({}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("no netlist is loaded"), "{err}");
     client.cancel().await.unwrap();
 }

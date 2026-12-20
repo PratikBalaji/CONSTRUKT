@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 REPO="$(cd .. && pwd)"
 WORK="${WORK:-$REPO/target/bench}"
 SKY130_REV=ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1
+CARAVEL_REV=f534826abc72af4f9d467446b8b82c9471df68da
 mkdir -p "$WORK"
 
 if [ ! -d "$WORK/sky130_fd_sc_hd" ]; then
@@ -23,3 +24,21 @@ echo "== Accuracy (10,000 queries, seed 7)"
 "$PY" accuracy.py "$WORK/sky130_rows.gds" "$REPO" --queries 10000 --seed 7
 echo "== Speed"
 "$PY" speed.py "$WORK/sky130_scale.gds" "$REPO"
+
+echo "== Netlist readers on every SKY130 cell (SPICE, CDL, Verilog)"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-netlist --example parse
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-graph --example dump_pins
+CELLS="$WORK/sky130_fd_sc_hd/cells"
+for ext in spice cdl v; do
+  find "$CELLS" -name "*.$ext" -print0 | xargs -0 "$REPO/target/release/examples/parse" > "$WORK/parse_$ext.tsv"
+  echo "$ext: $(grep -vc '^  ' "$WORK/parse_$ext.tsv") files, $(grep -c ERROR "$WORK/parse_$ext.tsv" || true) errors"
+done
+
+echo "== Netlist connectivity vs SpyDrNet (Caravel user project)"
+GL="$WORK/caravel_gl"
+mkdir -p "$GL"
+for f in user_project_wrapper.v user_proj_example.v; do
+  [ -f "$GL/$f" ] || curl -sfL -o "$GL/$f" \
+    "https://raw.githubusercontent.com/efabless/caravel_user_project/$CARAVEL_REV/verilog/gl/$f"
+done
+(cd netlist && "$PY" accuracy.py "$REPO" user_project_wrapper "$GL/user_project_wrapper.v" "$GL/user_proj_example.v")

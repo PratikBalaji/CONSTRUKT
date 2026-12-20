@@ -28,9 +28,9 @@ Steps 1 to 5 happen once, when you load a design (and again when it changes). St
 
 **Why it matters:** Converting a design to an image is like photocopying a blueprint: you can still see it, but you can no longer measure it precisely. Reading the original keeps every coordinate exact, so later answers can be exact too.
 
-**In the code:** `construkt-gds` (layout files) and, later, a netlist reader.
+**In the code:** `construkt-gds` (layout files) and `construkt-netlist` (wiring lists in Verilog or SPICE).
 
-**Status: working.** The GDSII reader is built. Try it on any `.gds` file:
+**Status: working** for GDSII layouts and for Verilog and SPICE netlists (more on netlists in step 4). Try the layout reader on any `.gds` file:
 
 ```sh
 cargo run -p construkt-cli -- info path/to/chip.gds
@@ -81,11 +81,40 @@ Wires are handled exactly when they run horizontally or vertically, which is nea
 
 ## Step 4: Build the wiring diagram (connectivity graph)
 
-**What it does:** Records which parts are connected to which, using the netlist. Each component is a dot, and each wire (*net*) links the dots it touches. We also link each wire to the actual shapes that carry it in the layout.
+**What it does:** Records which parts are connected to which, using the netlist. Each component is a dot, and each wire (*net*) links the dots it touches. Later we will also link each wire to the actual shapes that carry it in the layout.
 
 **Why it matters:** Many important questions are about relationships, not location: "If this signal is slow, what does it affect?" Following the wiring diagram answers that by tracing real connections, the way you'd trace a route on a subway map.
 
-**In the code:** `construkt-graph`.
+**In the code:** `construkt-netlist` reads the wiring list and `construkt-graph` builds the diagram.
+
+**Status: working.** Try it on the small example counter that ships with the tests:
+
+```sh
+F=crates/construkt-mcp/tests/fixtures
+construkt netlist $F/counter.v $F/cells.cdl                      # overview
+construkt netlist $F/counter.v $F/cells.cdl --net 'q[0]'         # what is on this wire?
+construkt netlist $F/counter.v $F/cells.cdl --instance _2_       # what does this cell touch?
+construkt netlist $F/counter.v $F/cells.cdl --trace _1_ q_reg_1_ # how are these two linked?
+```
+
+```text
+net q[0] (3 pins)
+top-level output pin
+  q_reg_0_.Q  [sky130_fd_sc_hd__dfrtp_1]  (drives)
+  _1_.A  [sky130_fd_sc_hd__inv_1]
+  _2_.A  [sky130_fd_sc_hd__xor2_1]
+```
+
+How it gets there:
+
+1. **Read the wiring list.** CONSTRUKT reads the two common formats. *Verilog* is what chip-design tools write after turning a design into real logic cells ("gate-level"). *SPICE* (and its cousin *CDL*) lists individual transistors. Both say the same kind of thing: "this cell, its pin A is on wire n1, its pin Y is on wire n2."
+2. **Unfold the blocks, joining wires as it goes.** Like a layout, a netlist is built from blocks inside blocks. A wire called `y` inside a block is really the same wire as whatever the parent plugged into that block's `y` pin. CONSTRUKT follows every block down to the actual cells and joins the names, so each real wire ends up with one main name (the one nearest the top) plus all its other names as aliases. You can look a wire up by any of them.
+3. **Know which pin is talking.** If you also give the cell library (for example SKY130's `.cdl` files), CONSTRUKT learns each cell's pin directions, so it can say which pin *drives* a wire (the output) and which ones only listen. When you mix Verilog and SPICE files, the Verilog is the design and the SPICE files just describe the cells. They are not unfolded into transistors.
+4. **Answer by lookup.** Every wire knows its pins and every cell knows its wires, so "what is on this net?" is instant. To trace how two cells are linked, CONSTRUKT searches outward from one cell, wire by wire, until it reaches the other. It skips very busy wires like power, ground and clocks by default, because they connect almost everything and would make every answer "via ground."
+
+Anything the reader can't use, such as simulation-only code in a Verilog file, is skipped and reported as a note instead of silently ignored.
+
+**Known limits (for now):** wires are not yet linked to their shapes in the layout (that's roadmap item 4). Verilog `generate` blocks and parameterized bus widths aren't expanded, and SPICE names must match in letter case.
 
 ## Step 5: Build the catalog (embeddings)
 
@@ -123,7 +152,7 @@ Wires are handled exactly when they run horizontally or vertically, which is nea
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are five questions it can ask today (see [the tool list](mcp.md#tools)).
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are eleven questions it can ask today: five about the layout and six about the wiring (see [the tool list](mcp.md#tools)).
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -134,6 +163,7 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 1. **A second opinion on every answer.** We asked 12,000 random "what's here?" questions and had a separate, well-known layout tool answer each one too. The two agreed on every single answer.
 2. **A real AI, tested like a new hire.** An AI assistant that had never seen the design answered 13 engineering questions using only CONSTRUKT's plug-in, and got all 13 right. Its first attempt missed one because our tool's wording was ambiguous, so we fixed the tool rather than the test.
 3. **Speed on something big.** A design with 8 million shapes is ready to search in about 3 seconds, and each question takes about 35 millionths of a second.
+4. **A second opinion on the wiring.** We loaded a real SKY130 chip netlist (about 487,000 cells and 1.8 million pins) into CONSTRUKT and into SpyDrNet, a separate netlist library. For every pin we asked "which other pins share its wire?" The two agreed on all 760 connected wires. CONSTRUKT took 2 seconds and SpyDrNet took 70.
 
 ## Keeping it safe
 
@@ -142,6 +172,7 @@ CONSTRUKT opens files that might come from anyone, so a few simple rules are bui
 - **It never phones home.** No internet connections and no usage tracking. Your design stays on your computer.
 - **It only looks, never touches.** Reading and searching a design never changes the file.
 - **Bad files get a polite "no," not a crash.** If a file is damaged or deliberately broken, CONSTRUKT says what's wrong and where. We test this by feeding it tens of thousands of scrambled files on every change.
+- **It never follows "also read this other file."** Netlist formats can say "include file X." CONSTRUKT ignores that and only reads the files you hand it.
 - **It won't be tricked into endless work.** A tiny file can say "repeat this a thousand times, inside something repeated a thousand times, inside..." and describe more shapes than any computer can hold. CONSTRUKT counts as it goes and stops with a clear message once a sensible limit is passed.
 - **AI agents only see what you allow.** The agent plug-in only opens the files you name when you start it. The agent can't ask for any other file.
 
@@ -153,4 +184,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading GDSII) and 3 (the map) work today, and so does the plug-in that lets AI agents use them. Next up are the wiring diagram (step 4) and the catalog (step 5). See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading layouts and netlists), 3 (the map) and 4 (the wiring diagram) work today, and so does the plug-in that lets AI agents use them. Next up is the catalog (step 5). See the [roadmap in the main README](../README.md#roadmap).
