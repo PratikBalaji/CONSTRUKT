@@ -29,6 +29,10 @@ TOP/INV#e1[3,1] (cell names from the top down, the reference element index \
 and, for arrays, the column and row). Netlist tools (netlist_summary first) \
 give connectivity: which cell pins share each net, which pins drive it, and \
 how two cells are linked; instance paths there look like u_core/_123_. \
+Similarity tools find look-alikes (similar_cells, similar_modules, \
+similar_instances) and names you only half remember (fuzzy_find); their \
+scores run from 0 to 1 and come with a per-aspect breakdown, but treat them \
+as leads to confirm with the exact tools. \
 Cite paths, net names and coordinates in answers so engineers can verify \
 them.";
 
@@ -36,7 +40,7 @@ them.";
 /// loaded at startup.
 #[derive(Clone)]
 pub struct Server {
-    layouts: Arc<BTreeMap<String, Layout>>,
+    pub(crate) layouts: Arc<BTreeMap<String, Layout>>,
     pub(crate) design: Option<Arc<Design>>,
     tool_router: ToolRouter<Self>,
 }
@@ -232,14 +236,14 @@ impl Server {
         Self {
             layouts,
             design,
-            tool_router: Self::layout_router() + Self::netlist_router(),
+            tool_router: Self::layout_router() + Self::netlist_router() + Self::similarity_router(),
         }
     }
 }
 
 #[tool_router(router = layout_router)]
 impl Server {
-    fn layout(&self, name: &str) -> Result<&Layout, ErrorData> {
+    pub(crate) fn layout(&self, name: &str) -> Result<&Layout, ErrorData> {
         self.layouts.get(name).ok_or_else(|| {
             let known: Vec<&str> = self.layouts.keys().map(String::as_str).collect();
             ErrorData::invalid_params(

@@ -75,10 +75,31 @@ The SPICE and CDL readers were checked on all of `sky130_fd_sc_hd`: all 437 `.sp
 
 **Honest limit:** memory is about 600 bytes per pin today, because every pin and path is stored as its own string. Sharing repeated names is an easy future win.
 
+## 5. Look-alike search with design fingerprints
+
+CONSTRUKT can answer "what else looks like this?" without an AI model: it builds a small numeric fingerprint for each layout cell (which layers it uses and how much, how many shapes, its pin labels), each netlist module (what parts it is built from and how they are wired) and each instance (its cell type and its neighbors). Two fingerprints are compared part by part, and the result is a score from 0 to 1.
+
+To test this without hand-made answer keys, we use a fact baked into every standard-cell library: the same logic function comes in several drive strengths (`nand2_1`, `nand2_2`, `nand2_4` are all two-input NAND gates, just bigger). For every cell that has such a sibling, [`families.rs`](../crates/construkt-embed/examples/families.rs) asks for its closest match and checks whether it is the same function. The fingerprints never see cell names, so the names are an independent answer key.
+
+| Source (all of `sky130_fd_sc_hd`) | Cells with a sibling | Closest match is a sibling | Sibling in top 5 | Random guess |
+| --- | --- | --- | --- | --- |
+| Layout (GDSII) | 403 | **49.6%** | **84.6%** | 0.5% |
+| SPICE netlists | 397 | **48.9%** | **88.9%** | 0.6% |
+| CDL netlists (with pin directions) | 397 | **86.1%** | **94.0%** | 0.6% |
+
+Instance search scans every instance: asking which flip-flops in the 487,167-instance Caravel netlist are wired like `_277_` takes **2.1 s** including reading the file, and the top five answers are other flip-flops of the same type with the same kinds of neighbors (scores 0.995 to 0.999).
+
+**Honest limits:**
+
+- Most misses are AND-OR versus OR-AND gates (`a21oi` versus `o21ai`). These are mirror images of each other, built from the same number and kind of parts, so their fingerprints come out nearly identical. Telling them apart needs to know which transistors are chained in series, which the fingerprints do not capture yet.
+- The block weights were picked by hand while looking at this same library, so these numbers are a best case. A second library would be a fairer test.
+- Sizes of the same gate often score exactly alike, so ties are common. The benchmark sorts cells by name first so that ties break the same way on every run.
+- Matching is a straight comparison against every candidate. That is exact and fast for libraries and modules (thousands of items) but would need an index for millions.
+
 ## Reproducing
 
 ```sh
-./benchmarks/run.sh            # layout accuracy + speed, netlist accuracy (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed, netlist accuracy, look-alike search (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.

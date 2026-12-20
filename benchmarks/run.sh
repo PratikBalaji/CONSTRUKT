@@ -42,3 +42,10 @@ for f in user_project_wrapper.v user_proj_example.v; do
     "https://raw.githubusercontent.com/efabless/caravel_user_project/$CARAVEL_REV/verilog/gl/$f"
 done
 (cd netlist && "$PY" accuracy.py "$REPO" user_project_wrapper "$GL/user_project_wrapper.v" "$GL/user_proj_example.v")
+
+echo "== Look-alike search: does each cell find its other drive strengths?"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
+FAM="$REPO/target/release/examples/families"
+echo "layout:"; "$FAM" layout "$WORK/sky130_rows.gds" | head -4
+echo "spice:";  find "$CELLS" -name "*.spice" -print0 | xargs -0 "$FAM" netlist | head -4
+echo "cdl:";    find "$CELLS" -name "*.cdl" -print0 | xargs -0 "$FAM" netlist | head -4

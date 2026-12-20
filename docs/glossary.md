@@ -8,9 +8,15 @@
 
 **Embedding:** A list of numbers that captures what something is "like." Similar things have similar embeddings, which lets a computer search by meaning instead of exact words.
 
+**Fingerprint:** CONSTRUKT's built-in kind of embedding. It is made by counting things in the design (layers, parts, wiring patterns), with no AI model involved, and it is split into named parts so you can see which part made two things match.
+
+**Fuzzy search:** Finding names that are close to what you typed, even with different capitals, separators or small typos.
+
 **GDSII:** The long-standing standard file format for chip layouts. It stores shapes, layers, and cells in a compact binary form.
 
 **Fanout:** How many pins a net connects. Power, ground and clock nets have huge fanouts.
+
+**Drive strength:** How much current a logic gate can push. Cell libraries offer each gate in several strengths, marked by a number at the end of the name: `nand2_1`, `nand2_2`, `nand2_4`.
 
 **Gate-level netlist:** A netlist made of real logic cells (inverters, flip-flops and so on), as written by synthesis and place-and-route tools.
 

@@ -13,7 +13,7 @@ CONSTRUKT takes the opposite approach. The **native design files are the source 
 
 - **Geometry index:** an R-tree over shapes in native database units, so "what's within 2 µm of this via on metal 3?" is an exact query, not a guess from pixels.
 - **Connectivity graph:** nets, instances and pins from netlists, cross-linked to layout, so questions can follow real electrical paths.
-- **Embeddings:** semantic vectors for cells, nets, docs and annotations, used to find candidates that the geometry and graph then verify.
+- **Embeddings:** fingerprints for cells, modules and instances (and, later, docs), used to find look-alike candidates that the geometry and graph then verify.
 
 An LLM gets answers grounded in all three, with references back to the exact cell, layer and coordinates in the source file.
 
@@ -39,7 +39,7 @@ Chips first:
 
 ## Status
 
-Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE connectivity graph and the MCP server for AI agents all work, each checked against an independent tool. Embeddings are next. Contributions and ideas are welcome.
+Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE connectivity graph, built-in design fingerprints for look-alike search and the MCP server for AI agents all work, each checked against an independent tool or answer key. An optional local AI text model and OASIS are next. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
@@ -50,8 +50,9 @@ Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE co
 | `construkt-index` | Hierarchy flattening and exact R-tree region queries |
 | `construkt-netlist` | Structural Verilog and SPICE/CDL netlist readers |
 | `construkt-graph` | Connectivity graph: nets, pins, drivers, tracing between cells |
+| `construkt-embed` | Design fingerprints: look-alike cells, modules and instances, fuzzy name search |
 | `construkt-mcp` | MCP server exposing read-only layout and netlist tools to AI agents |
-| `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `mcp`) |
+| `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `similar`, `mcp`) |
 
 ## Benchmarks
 
@@ -63,6 +64,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | AI agent answering engineering questions via MCP only | **13 / 13 correct** (Claude Sonnet) |
 | 8.1 M-shape design | indexed in 3.2 s, **35 µs** median query |
 | Real SKY130 chip netlist (487k cells, 1.8 M pins) vs. SpyDrNet | **760 / 760 nets identical**, loaded in 1.7 s (SpyDrNet: 70 s) |
+| Look-alike search: does each SKY130 cell find its other drive strengths? | in top 5 for **85–94%** of cells (random: under 1%), no AI model |
 
 ## Use it from your AI agent
 
@@ -88,6 +90,9 @@ cargo run -p construkt-cli -- query crates/construkt-gds/tests/fixtures/gdstk_in
 
 # What is on wire q[0] of a small counter netlist?
 cargo run -p construkt-cli -- netlist crates/construkt-mcp/tests/fixtures/counter.v crates/construkt-mcp/tests/fixtures/cells.cdl --net 'q[0]'
+
+# Which cells are wired like the register q_reg_0_?
+cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counter.v --instance q_reg_0_
 ```
 
 ```text
@@ -102,7 +107,7 @@ cargo run -p construkt-cli -- netlist crates/construkt-mcp/tests/fixtures/counte
 2. ~~R-tree index with layer-aware region queries~~ ✅
 3. ~~Structural Verilog / SPICE netlist parser and connectivity graph~~ ✅
 4. Layout-to-netlist cross-references
-5. Embedding pipeline and hybrid retrieval (vector + spatial + graph)
+5. Embedding pipeline and hybrid retrieval (vector + spatial + graph): ✅ built-in fingerprints; optional local text model next
 6. LLM-facing query API that cites source coordinates
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
 8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout and netlist; agent netlist questions to follow

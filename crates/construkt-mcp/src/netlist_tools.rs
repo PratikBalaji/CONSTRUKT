@@ -11,8 +11,9 @@ use crate::tools::{cap, Server, MAX_RESULTS};
 use crate::Design;
 
 /// Nets with more pins than this are not crossed by `trace_connection`
-/// unless the agent asks: they are usually power, ground or clocks.
-const DEFAULT_MAX_FANOUT: usize = 50;
+/// (or used by `similar_instances`) unless the agent asks: they are
+/// usually power, ground or clocks.
+pub(crate) const DEFAULT_MAX_FANOUT: usize = 50;
 /// How many of the most used cells `netlist_summary` lists.
 const TOP_CELLS: usize = 30;
 /// How many reader warnings `netlist_summary` quotes.
@@ -217,7 +218,7 @@ pub struct Trace {
 
 #[tool_router(router = netlist_router, vis = "pub(crate)")]
 impl Server {
-    fn design(&self) -> Result<&Design, ErrorData> {
+    pub(crate) fn design(&self) -> Result<&Design, ErrorData> {
         self.design.as_deref().ok_or_else(|| {
             ErrorData::invalid_params(
                 "no netlist is loaded; start the server with a Verilog (.v) or SPICE (.sp, .spice, .cdl) file",
@@ -470,7 +471,7 @@ fn net_id(g: &Connectivity, name: &str) -> Result<NetId, ErrorData> {
     })
 }
 
-fn instance_id(g: &Connectivity, path: &str) -> Result<InstId, ErrorData> {
+pub(crate) fn instance_id(g: &Connectivity, path: &str) -> Result<InstId, ErrorData> {
     g.instance_id(path).ok_or_else(|| {
         ErrorData::invalid_params(
             format!("unknown instance {path:?}; use find_instances to search"),

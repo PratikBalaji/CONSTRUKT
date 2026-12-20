@@ -88,10 +88,14 @@ async fn advertises_read_only_tools() {
             "find_instances",
             "find_labels",
             "find_nets",
+            "fuzzy_find",
             "list_cells",
             "list_layouts",
             "netlist_summary",
             "query_region",
+            "similar_cells",
+            "similar_instances",
+            "similar_modules",
             "trace_connection"
         ]
     );
@@ -259,5 +263,55 @@ async fn netlist_tools_explain_when_no_netlist_is_loaded() {
         .await
         .unwrap_err();
     assert!(err.contains("no netlist is loaded"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn finds_look_alikes_and_fuzzy_names() {
+    let client = connect().await;
+
+    let cells = call(
+        &client,
+        "similar_cells",
+        json!({"layout": "gdstk_inverter", "cell": "INV"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cells["compared_on"], json!(["layers", "shapes", "pins"]));
+    // TOP is made of nothing but INV copies, so it has the same layer mix.
+    assert_eq!(cells["matches"][0]["name"], "TOP");
+    assert_eq!(
+        cells["matches"][0]["aspects"][0],
+        json!({"aspect": "layers", "score": 1.0})
+    );
+
+    let twins = call(
+        &client,
+        "similar_instances",
+        json!({"instance": "q_reg_0_"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(twins["matches"][0]["name"], "q_reg_1_");
+    assert_eq!(twins["matches"][0]["cell"], "sky130_fd_sc_hd__dfrtp_1");
+
+    let found = call(&client, "fuzzy_find", json!({"text": "qreg 1"}))
+        .await
+        .unwrap();
+    assert_eq!(found["matches"][0]["name"], "q_reg_1_");
+    assert_eq!(found["matches"][0]["kind"], "instance");
+
+    let modules = call(&client, "similar_modules", json!({"module": "counter"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        modules["matches"],
+        json!([]),
+        "the only module with contents"
+    );
+    let err = call(&client, "similar_modules", json!({"module": "nope"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("fuzzy_find"), "{err}");
     client.cancel().await.unwrap();
 }

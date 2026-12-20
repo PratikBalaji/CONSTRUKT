@@ -1,6 +1,7 @@
 //! The `construkt` command line tool.
 
 mod netlist;
+mod similar;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -78,6 +79,39 @@ enum Command {
         max_fanout: usize,
         /// Show at most this many results.
         #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Find look-alikes: layout cells with the same layer mix, modules
+    /// built from the same parts, instances wired the same way, or names
+    /// that resemble some text.
+    ///
+    /// Give GDSII layouts and/or netlists. Matching uses built-in design
+    /// fingerprints: no AI model and no network. Each match shows an
+    /// overall score from 0 to 1 and which aspects agreed.
+    Similar {
+        /// Files to search: GDSII layouts and/or netlists.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Layout cells shaped like this cell.
+        #[arg(long, group = "question", required_unless_present_any = ["module", "instance", "name"])]
+        cell: Option<String>,
+        /// Netlist modules built like this module.
+        #[arg(long, group = "question")]
+        module: Option<String>,
+        /// Instances wired like this instance (hierarchical path).
+        #[arg(long, group = "question")]
+        instance: Option<String>,
+        /// Cells, modules, nets and instances whose names resemble this text.
+        #[arg(long, group = "question")]
+        name: Option<String>,
+        /// Top module of the netlist design. Default: its only top module.
+        #[arg(long)]
+        top: Option<String>,
+        /// For --instance: ignore nets with more pins than this (power, clocks).
+        #[arg(long, default_value_t = 50)]
+        max_fanout: usize,
+        /// Show at most this many matches.
+        #[arg(long, default_value_t = 10)]
         limit: usize,
     },
     /// Run an MCP server so AI agents can query these designs.
@@ -171,6 +205,24 @@ fn run(cli: Cli) -> Result<String, String> {
                 );
             }
             Ok(out)
+        }
+        Command::Similar {
+            files,
+            cell,
+            module,
+            instance,
+            name,
+            top,
+            max_fanout,
+            limit,
+        } => {
+            let question = similar::Question::from_flags(cell, module, instance, name)?;
+            let settings = similar::Settings {
+                top,
+                limit,
+                max_fanout,
+            };
+            similar::answer(&files, &question, &settings)
         }
         Command::Mcp {
             files,

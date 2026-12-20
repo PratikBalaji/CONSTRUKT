@@ -164,6 +164,7 @@ version = "0.0.1"
 dependencies = [
  "clap",
  "construkt-core",
+ "construkt-embed",
  "construkt-gds",
  "construkt-graph",
  "construkt-index",
@@ -176,6 +177,16 @@ dependencies = [
 [[package]]
 name = "construkt-core"
 version = "0.0.1"
+
+[[package]]
+name = "construkt-embed"
+version = "0.0.1"
+dependencies = [
+ "construkt-core",
+ "construkt-gds",
+ "construkt-graph",
+ "construkt-netlist",
+]
 
 [[package]]
 name = "construkt-gds"
@@ -206,6 +217,7 @@ name = "construkt-mcp"
 version = "0.0.1"
 dependencies = [
  "construkt-core",
+ "construkt-embed",
  "construkt-gds",
  "construkt-graph",
  "construkt-index",

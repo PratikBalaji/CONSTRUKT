@@ -53,6 +53,7 @@ For example:
 - "What does the cell INV contain, and who uses it?"
 - "What drives the net `n42`, and what else is on it?"
 - "How is `u_alu/_123_` connected to `u_regs/_77_`?"
+- "Which other cells are built like `nand2_1`?" or "Is there anything called roughly `clk gate`?"
 
 The agent picks the right tools itself and cites instance paths such as `TOP/INV#e1[3,1]`, so you can check every answer in KLayout or your own tools.
 
@@ -71,8 +72,12 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `find_nets` | `pattern`, optional `limit` | Nets whose name or alias contains the text |
 | `find_instances` | `pattern`, optional `limit` | Instances whose path or cell type contains the text |
 | `trace_connection` | `from`, `to`, optional `max_fanout` (default 50) | The shortest chain of nets and cells linking two instances, skipping nets busier than `max_fanout` |
+| `similar_cells` | `layout`, `cell`, optional `limit` | Layout cells with the most similar layer mix, shape count and pin labels, each with a score from 0 to 1 and a score per aspect |
+| `similar_modules` | `module`, optional `limit` | Netlist modules built from the same kinds of parts, wired the same way |
+| `similar_instances` | `instance`, optional `limit`, `max_fanout` | Instances of the same kind of cell with the same kinds of neighbors |
+| `fuzzy_find` | `text`, optional `limit` | Layout cells, modules, nets and instances whose names resemble the text, tolerating case, separators and small typos |
 
-All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default). Each response includes the total so the agent knows when there are more.
+All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
 
 ## Safety
 

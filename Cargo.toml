@@ -6,6 +6,7 @@ members = [
     "crates/construkt-netlist",
     "crates/construkt-index",
     "crates/construkt-graph",
+    "crates/construkt-embed",
     "crates/construkt-cli",
     "crates/construkt-mcp",
 ]

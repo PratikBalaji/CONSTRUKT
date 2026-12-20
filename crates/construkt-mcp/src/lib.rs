@@ -26,14 +26,25 @@
 //! | `describe_instance` | A cell's pins and the net on each |
 //! | `find_nets` / `find_instances` | Nets or cells whose name contains some text |
 //! | `trace_connection` | The shortest chain of nets linking two cells |
+//!
+//! Similarity tools (the catalog):
+//!
+//! | Tool | What it answers |
+//! | --- | --- |
+//! | `similar_cells` | Layout cells that look like a given cell |
+//! | `similar_modules` | Netlist modules or subcircuits built like a given one |
+//! | `similar_instances` | Cells in the netlist that sit in similar surroundings |
+//! | `fuzzy_find` | Cells, modules, nets and instances whose names resemble some text |
 
 mod netlist_tools;
+mod similarity_tools;
 mod tools;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use construkt_embed::Fingerprint;
 use construkt_gds::Library;
 use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
@@ -48,6 +59,8 @@ pub(crate) struct Layout {
     pub path: PathBuf,
     pub library: Library,
     pub index: LayoutIndex,
+    /// One similarity fingerprint per cell, in library order.
+    pub fingerprints: Vec<(String, Fingerprint)>,
 }
 
 /// The netlist design loaded at startup: all netlist files, joined.
@@ -56,6 +69,10 @@ pub(crate) struct Design {
     pub files: Vec<String>,
     pub graph: Connectivity,
     pub warnings: Vec<Warning>,
+    /// Names of all module definitions, for fuzzy search.
+    pub module_names: Vec<String>,
+    /// One similarity fingerprint per module that has contents.
+    pub module_fingerprints: Vec<(String, Fingerprint)>,
 }
 
 /// Choices for [`load`].
@@ -156,6 +173,7 @@ fn load_layouts(
         layouts.insert(
             name,
             Layout {
+                fingerprints: construkt_embed::cell_fingerprints(&library),
                 path,
                 library,
                 index,
@@ -183,6 +201,8 @@ fn load_design(paths: &[&PathBuf], top: Option<&str>) -> Result<Design, StartErr
             .map(|f| f.to_string_lossy().into_owned())
             .collect(),
         graph,
+        module_names: netlist.modules.iter().map(|m| m.name.clone()).collect(),
+        module_fingerprints: construkt_embed::module_fingerprints(&netlist),
         warnings: netlist.warnings,
     })
 }
