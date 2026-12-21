@@ -63,7 +63,7 @@ fn net(g: &Connectivity, name: &str, limit: usize) -> Result<String, String> {
     let mut out = String::new();
     let _ = writeln!(out, "net {} ({} pins)", net.name, net.pins.len());
     if !net.aliases.is_empty() {
-        let shown: Vec<&str> = net.aliases.iter().take(10).map(String::as_str).collect();
+        let shown: Vec<&str> = net.aliases.iter().take(10).map(|a| &**a).collect();
         let more = net.aliases.len() - shown.len();
         let suffix = if more > 0 {
             format!(" and {more} more")

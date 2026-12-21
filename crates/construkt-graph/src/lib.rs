@@ -38,6 +38,7 @@ mod build;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 
 pub use construkt_netlist::Direction;
 use construkt_netlist::Netlist;
@@ -70,9 +71,10 @@ impl InstId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaf {
     /// Hierarchical path from the top, such as `u_core/u_alu/_123_`.
-    pub path: String,
-    /// The cell or device it is an instance of.
-    pub master: String,
+    pub path: Arc<str>,
+    /// The cell or device it is an instance of. Shared by every instance
+    /// of the same cell, so it is stored once.
+    pub master: Arc<str>,
     /// Its connected pins.
     pub pins: Vec<PinNet>,
 }
@@ -80,8 +82,9 @@ pub struct Leaf {
 /// One pin of a leaf and the net on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinNet {
-    /// Pin name (a bus pin bit looks like `D[3]`).
-    pub pin: String,
+    /// Pin name (a bus pin bit looks like `D[3]`), shared by every pin of
+    /// that name.
+    pub pin: Arc<str>,
     /// Direction, when the cell's definition says.
     pub direction: Direction,
     /// The net.
@@ -92,9 +95,9 @@ pub struct PinNet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Net {
     /// The name closest to the top of the hierarchy.
-    pub name: String,
+    pub name: Arc<str>,
     /// Other names for the same wire, in submodules or via `assign`.
-    pub aliases: Vec<String>,
+    pub aliases: Vec<Arc<str>>,
     /// Every leaf pin on the net.
     pub pins: Vec<PinRef>,
 }
@@ -202,8 +205,10 @@ pub struct Connectivity {
     instances: Vec<Leaf>,
     nets: Vec<Net>,
     ports: Vec<TopPort>,
-    net_names: HashMap<String, NetId>,
-    instance_paths: HashMap<String, InstId>,
+    /// Lookups by name. The keys share their text with the nets and
+    /// instances, so they cost no extra copy of each name.
+    net_names: HashMap<Arc<str>, NetId>,
+    instance_paths: HashMap<Arc<str>, InstId>,
 }
 
 impl Connectivity {

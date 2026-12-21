@@ -30,8 +30,15 @@ const MAX_NESTING: usize = 64;
 pub fn parse_verilog(text: &str) -> Result<Netlist> {
     let source = preprocess(&strip_comments(text));
     let tokens = lex(&source);
+    let newlines = source
+        .bytes()
+        .enumerate()
+        .filter_map(|(i, b)| (b == b'\n').then_some(i))
+        .collect();
     Parser {
         tokens: &tokens,
+        source: &source,
+        newlines,
         pos: 0,
         netlist: Netlist::default(),
     }
@@ -191,55 +198,70 @@ fn is_directive(word: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Lexer
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Tok {
-    Ident(String),
-    Num(String),
+/// A token borrows its text from the source, so lexing allocates nothing
+/// per token: a large netlist has tens of millions of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tok<'s> {
+    Ident(&'s str),
+    Num(&'s str),
     Sym(char),
 }
 
-#[derive(Debug, Clone)]
-struct Token {
-    tok: Tok,
-    line: usize,
+/// One token: just its text, borrowed from the source (16 bytes). What
+/// kind of token it is follows from its first character, and its line is
+/// worked out from its position only when a warning needs it.
+#[derive(Debug, Clone, Copy)]
+struct Token<'s> {
+    /// The token's text; an escaped identifier keeps its leading `\`.
+    text: &'s str,
 }
 
-fn lex(text: &str) -> Vec<Token> {
+impl<'s> Token<'s> {
+    fn tok(self) -> Tok<'s> {
+        let first = self.text.as_bytes().first().copied().unwrap_or(b' ');
+        if first == b'\\' {
+            Tok::Ident(&self.text[1..])
+        } else if first.is_ascii_alphabetic() || first == b'_' {
+            Tok::Ident(self.text)
+        } else if first.is_ascii_digit() || first == b'\'' {
+            Tok::Num(self.text)
+        } else {
+            Tok::Sym(self.text.chars().next().unwrap_or(' '))
+        }
+    }
+}
+
+fn lex(text: &str) -> Vec<Token<'_>> {
     // Works on bytes: everything with meaning in Verilog is ASCII, and every
     // slice below starts and ends at an ASCII byte, so it is valid UTF-8.
     let bytes = text.as_bytes();
     let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     let mut tokens = Vec::new();
-    let mut line = 1;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         let start = i;
-        let tok = if b == b'\n' {
-            line += 1;
-            i += 1;
-            continue;
-        } else if b.is_ascii_whitespace() {
+        let tok = if b.is_ascii_whitespace() {
             i += 1;
             continue;
         } else if b.is_ascii_alphabetic() || b == b'_' {
             while word(at(i)) {
                 i += 1;
             }
-            Tok::Ident(text[start..i].to_owned())
+            &text[start..i]
         } else if b == b'\\' {
             i += 1;
             while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
-            Tok::Ident(text[start + 1..i].to_owned())
+            &text[start..i]
         } else if b.is_ascii_digit() || b == b'\'' {
             i += 1;
             while word(at(i)) || at(i) == b'\'' || at(i) == b'?' {
                 i += 1;
             }
-            Tok::Num(text[start..i].to_owned())
+            &text[start..i]
         } else if b == b'`' {
             // A macro use such as `UNIT_DELAY: macros are not expanded.
             i += 1;
@@ -262,9 +284,6 @@ fn lex(text: &str) -> Vec<Token> {
             // An attribute such as (* keep *): skip it.
             i += 2;
             while i < bytes.len() && !(bytes[i] == b'*' && at(i + 1) == b')') {
-                if bytes[i] == b'\n' {
-                    line += 1;
-                }
                 i += 1;
             }
             i += 2;
@@ -273,9 +292,9 @@ fn lex(text: &str) -> Vec<Token> {
             // Any other character, ASCII or not, is a one-character symbol.
             let c = text[i..].chars().next().unwrap_or(' ');
             i += c.len_utf8();
-            Tok::Sym(c)
+            &text[start..i]
         };
-        tokens.push(Token { tok, line });
+        tokens.push(Token { text: tok });
     }
     tokens
 }
@@ -323,7 +342,11 @@ fn range_bits(name: &str, (msb, lsb): Range) -> Vec<String> {
 }
 
 struct Parser<'a> {
-    tokens: &'a [Token],
+    tokens: &'a [Token<'a>],
+    /// Where the source starts in memory, and the offset of every line
+    /// break, to turn a token's position into a line number.
+    source: &'a str,
+    newlines: Vec<usize>,
     pos: usize,
     netlist: Netlist,
 }
@@ -370,13 +393,13 @@ const BEHAVIORAL: &[&str] = &[
 impl<'a> Parser<'a> {
     fn run(mut self) -> Result<Netlist> {
         while let Some(token) = self.peek() {
-            match &token.tok {
-                Tok::Ident(w) if w == "module" || w == "macromodule" => {
+            match &token.tok() {
+                Tok::Ident(w) if *w == "module" || *w == "macromodule" => {
                     self.pos += 1;
-                    let module = self.module(token.line)?;
+                    let module = self.module(self.line_of(token))?;
                     self.netlist.modules.push(module);
                 }
-                Tok::Ident(w) if w == "primitive" => self.skip_past_word("endprimitive"),
+                Tok::Ident(w) if *w == "primitive" => self.skip_past_word("endprimitive"),
                 _ => self.pos += 1,
             }
         }
@@ -385,22 +408,28 @@ impl<'a> Parser<'a> {
 
     // -- token helpers ------------------------------------------------------
 
-    fn peek(&self) -> Option<&'a Token> {
+    fn peek(&self) -> Option<&'a Token<'a>> {
         self.tokens.get(self.pos)
     }
 
-    fn peek_tok(&self) -> Option<&'a Tok> {
-        self.peek().map(|t| &t.tok)
+    fn peek_tok(&self) -> Option<Tok<'a>> {
+        self.peek().map(|t| t.tok())
     }
 
     fn line(&self) -> usize {
         self.peek()
             .or_else(|| self.tokens.last())
-            .map_or(1, |t| t.line)
+            .map_or(1, |t| self.line_of(t))
+    }
+
+    /// The 1-based line a token is on.
+    fn line_of(&self, token: &Token<'_>) -> usize {
+        let offset = (token.text.as_ptr() as usize).saturating_sub(self.source.as_ptr() as usize);
+        1 + self.newlines.partition_point(|&n| n < offset)
     }
 
     fn is_sym(&self, c: char) -> bool {
-        self.peek_tok() == Some(&Tok::Sym(c))
+        self.peek_tok() == Some(Tok::Sym(c))
     }
 
     fn is_word(&self, w: &str) -> bool {
@@ -419,7 +448,7 @@ impl<'a> Parser<'a> {
         match self.peek_tok() {
             Some(Tok::Ident(w)) => {
                 self.pos += 1;
-                Some(w.clone())
+                Some((*w).to_owned())
             }
             _ => None,
         }
@@ -434,12 +463,12 @@ impl<'a> Parser<'a> {
 
     /// Skips a balanced `( ... )`, `[ ... ]` or `{ ... }` starting at the
     /// current opening bracket and returns the tokens inside.
-    fn balanced(&mut self) -> &'a [Token] {
+    fn balanced(&mut self) -> &'a [Token<'a>] {
         let start = self.pos + 1;
         let mut depth = 0usize;
         while let Some(t) = self.peek() {
             self.pos += 1;
-            match t.tok {
+            match t.tok() {
                 Tok::Sym('(' | '[' | '{') => depth += 1,
                 Tok::Sym(')' | ']' | '}') => {
                     depth = depth.saturating_sub(1);
@@ -457,7 +486,7 @@ impl<'a> Parser<'a> {
     /// `endmodule` so a broken statement cannot swallow the module end.
     fn skip_statement(&mut self) {
         while let Some(t) = self.peek() {
-            match &t.tok {
+            match &t.tok() {
                 Tok::Sym(';') => {
                     self.pos += 1;
                     return;
@@ -465,7 +494,7 @@ impl<'a> Parser<'a> {
                 Tok::Sym('(' | '[' | '{') => {
                     self.balanced();
                 }
-                Tok::Ident(w) if w == "endmodule" => return,
+                Tok::Ident(w) if *w == "endmodule" => return,
                 _ => self.pos += 1,
             }
         }
@@ -474,7 +503,7 @@ impl<'a> Parser<'a> {
     fn skip_past_word(&mut self, end: &str) {
         while let Some(t) = self.peek() {
             self.pos += 1;
-            if matches!(&t.tok, Tok::Ident(w) if w == end) {
+            if matches!(&t.tok(), Tok::Ident(w) if *w == end) {
                 return;
             }
         }
@@ -484,19 +513,14 @@ impl<'a> Parser<'a> {
     fn skip_behavioral(&mut self) {
         let mut depth = 0usize;
         while let Some(t) = self.peek() {
-            match &t.tok {
-                Tok::Ident(w) if w == "endmodule" => return,
-                Tok::Ident(w)
-                    if matches!(w.as_str(), "begin" | "case" | "casex" | "casez" | "fork") =>
-                {
+            match &t.tok() {
+                Tok::Ident(w) if *w == "endmodule" => return,
+                Tok::Ident(w) if matches!(*w, "begin" | "case" | "casex" | "casez" | "fork") => {
                     depth += 1;
                     self.pos += 1;
                 }
                 Tok::Ident(w)
-                    if matches!(
-                        w.as_str(),
-                        "end" | "endcase" | "join" | "join_any" | "join_none"
-                    ) =>
+                    if matches!(*w, "end" | "endcase" | "join" | "join_any" | "join_none") =>
                 {
                     depth = depth.saturating_sub(1);
                     self.pos += 1;
@@ -543,14 +567,17 @@ impl<'a> Parser<'a> {
                     format!("module {} has no endmodule", module.name),
                 ));
             };
-            let Tok::Ident(word) = &token.tok else {
-                if token.tok != Tok::Sym(';') {
-                    self.warn(token.line, "unexpected symbol in module body; skipped");
+            let Tok::Ident(word) = &token.tok() else {
+                if token.tok() != Tok::Sym(';') {
+                    self.warn(
+                        self.line_of(token),
+                        "unexpected symbol in module body; skipped",
+                    );
                 }
                 self.skip_statement();
                 continue;
             };
-            let word = word.as_str();
+            let word: &str = word;
             if word == "endmodule" {
                 self.pos += 1;
                 break;
@@ -568,12 +595,12 @@ impl<'a> Parser<'a> {
                 self.skip_statement();
             } else if let Some((_, end)) = BLOCKS.iter().find(|(start, _)| *start == word) {
                 if word == "generate" {
-                    self.warn(token.line, "generate block skipped");
+                    self.warn(self.line_of(token), "generate block skipped");
                 }
                 self.skip_past_word(end);
             } else if BEHAVIORAL.contains(&word) {
                 self.warn(
-                    token.line,
+                    self.line_of(token),
                     format!("{word} block skipped (behavioral code)"),
                 );
                 self.pos += 1;
@@ -596,25 +623,25 @@ impl<'a> Parser<'a> {
     }
 
     /// Reads the `( ... )` port list after the module name, ANSI or not.
-    fn header(&mut self, tokens: &'a [Token], scope: &mut Scope) {
+    fn header(&mut self, tokens: &'a [Token<'a>], scope: &mut Scope) {
         let mut direction = None;
         let mut range = None;
         for item in split_top_level(tokens, ',') {
             let mut name = None;
             let mut i = 0;
             while i < item.len() {
-                match &item[i].tok {
+                match &item[i].tok() {
                     Tok::Ident(w) => {
                         if let Some(d) = self::direction(w) {
                             direction = Some(d);
                             range = None;
-                        } else if !MODIFIERS.contains(&w.as_str()) {
-                            name = Some(w.clone());
+                        } else if !MODIFIERS.contains(w) {
+                            name = Some((*w).to_owned());
                         }
                     }
                     Tok::Sym('[') => {
                         let end = matching(item, i).unwrap_or(item.len());
-                        range = self.range(&item[i + 1..end], item[i].line);
+                        range = self.range(&item[i + 1..end], self.line_of(&item[i]));
                         i = end;
                     }
                     _ => {}
@@ -633,9 +660,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses `[msb:lsb]` with plain integer bounds.
-    fn range(&mut self, inner: &[Token], line: usize) -> Option<Range> {
+    fn range(&mut self, inner: &[Token<'_>], line: usize) -> Option<Range> {
         let parts = split_top_level(inner, ':');
-        let bound = |part: &[Token]| -> Option<i64> {
+        let bound = |part: &[Token<'_>]| -> Option<i64> {
             match part {
                 [t] => number(t),
                 [minus, t] if is_sym(Some(minus), '-') => number(t).map(|v| -v),
@@ -673,7 +700,7 @@ impl<'a> Parser<'a> {
         let mut range = None;
         loop {
             match self.peek_tok() {
-                Some(Tok::Ident(w)) if MODIFIERS.contains(&w.as_str()) => self.pos += 1,
+                Some(Tok::Ident(w)) if MODIFIERS.contains(&w) => self.pos += 1,
                 Some(Tok::Sym('#')) => {
                     self.pos += 1;
                     if self.is_sym('(') {
@@ -696,20 +723,16 @@ impl<'a> Parser<'a> {
         self.skip_statement();
         let end = self.pos.saturating_sub(1).max(start);
         for item in split_top_level(&self.tokens[start..end], ',') {
-            let Some(Token {
-                tok: Tok::Ident(name),
-                ..
-            }) = item.first()
-            else {
+            let Some(Tok::Ident(name)) = item.first().map(|t| t.tok()) else {
                 continue;
             };
             if let Some(d) = direction {
-                scope.directions.insert(name.clone(), d);
+                scope.directions.insert((*name).to_owned(), d);
             }
             if let Some(r) = range {
-                scope.ranges.insert(name.clone(), r);
+                scope.ranges.insert((*name).to_owned(), r);
             }
-            if let Some(eq) = item.iter().position(|t| t.tok == Tok::Sym('=')) {
+            if let Some(eq) = item.iter().position(|t| t.tok() == Tok::Sym('=')) {
                 self.alias(scope, module, &item[..eq], &item[eq + 1..]);
             }
         }
@@ -723,25 +746,25 @@ impl<'a> Parser<'a> {
         let mut body = &self.tokens[start..end];
         // Drop a delay or drive strength before the first target.
         while let Some(t) = body.first() {
-            match t.tok {
+            match t.tok() {
                 Tok::Sym('#') => body = body.get(2..).unwrap_or_default(),
                 Tok::Sym('(') => body = matching(body, 0).map_or(&[], |end| &body[end + 1..]),
                 _ => break,
             }
         }
         for item in split_top_level(body, ',') {
-            match item.iter().position(|t| t.tok == Tok::Sym('=')) {
+            match item.iter().position(|t| t.tok() == Tok::Sym('=')) {
                 Some(eq) => self.alias(scope, module, &item[..eq], &item[eq + 1..]),
                 None => self.warn(
-                    self.tokens[start.min(end)].line,
+                    self.line_of(&self.tokens[start.min(end)]),
                     "assign without '='; skipped",
                 ),
             }
         }
     }
 
-    fn alias(&mut self, scope: &Scope, module: &mut Module, lhs: &[Token], rhs: &[Token]) {
-        let line = lhs.first().map_or(self.line(), |t| t.line);
+    fn alias(&mut self, scope: &Scope, module: &mut Module, lhs: &[Token<'_>], rhs: &[Token<'_>]) {
+        let line = lhs.first().map_or(self.line(), |t| self.line_of(t));
         match (expr_bits(lhs, scope), expr_bits(rhs, scope)) {
             (Some(a), Some(b)) if a.len() == b.len() => {
                 module.aliases.extend(a.into_iter().zip(b));
@@ -799,15 +822,20 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn connections(&mut self, list: &[Token], scope: &Scope, instance: &str) -> Vec<Connection> {
+    fn connections(
+        &mut self,
+        list: &[Token<'_>],
+        scope: &Scope,
+        instance: &str,
+    ) -> Vec<Connection> {
         let mut out = Vec::new();
         for (position, item) in split_top_level(list, ',').into_iter().enumerate() {
-            let line = item.first().map_or(self.line(), |t| t.line);
+            let line = item.first().map_or(self.line(), |t| self.line_of(t));
             if item.is_empty() {
                 continue;
             }
             let (pin, expr) = if is_sym(item.first(), '.') {
-                let Some(Tok::Ident(pin)) = item.get(1).map(|t| &t.tok) else {
+                let Some(Tok::Ident(pin)) = item.get(1).map(|t| t.tok()) else {
                     self.warn(
                         line,
                         format!("{instance}: unsupported connection (such as .*)"),
@@ -821,7 +849,7 @@ impl<'a> Parser<'a> {
                 if inner.is_empty() {
                     continue; // An explicitly unconnected pin: .A()
                 }
-                (Pin::Named(pin.clone()), inner)
+                (Pin::Named((*pin).to_owned()), inner)
             } else {
                 (Pin::Position(position), item)
             };
@@ -846,20 +874,20 @@ fn direction(word: &str) -> Option<Direction> {
     }
 }
 
-fn is_sym(token: Option<&Token>, c: char) -> bool {
-    token.is_some_and(|t| t.tok == Tok::Sym(c))
+fn is_sym(token: Option<&Token<'_>>, c: char) -> bool {
+    token.is_some_and(|t| t.tok() == Tok::Sym(c))
 }
 
 /// A plain integer token's value.
-fn number(token: &Token) -> Option<i64> {
-    match &token.tok {
+fn number(token: &Token<'_>) -> Option<i64> {
+    match &token.tok() {
         Tok::Num(n) => n.parse().ok(),
         _ => None,
     }
 }
 
 /// The tokens inside `( ... )` when `tokens` is exactly that.
-fn parenthesized(tokens: &[Token]) -> Option<&[Token]> {
+fn parenthesized<'t>(tokens: &'t [Token<'t>]) -> Option<&'t [Token<'t>]> {
     match tokens {
         [open, inner @ .., close] if is_sym(Some(open), '(') && is_sym(Some(close), ')') => {
             Some(inner)
@@ -869,10 +897,10 @@ fn parenthesized(tokens: &[Token]) -> Option<&[Token]> {
 }
 
 /// Index of the bracket that closes the one at `open`, if it is closed.
-fn matching(tokens: &[Token], open: usize) -> Option<usize> {
+fn matching(tokens: &[Token<'_>], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (i, t) in tokens.iter().enumerate().skip(open) {
-        match t.tok {
+        match t.tok() {
             Tok::Sym('(' | '[' | '{') => depth += 1,
             Tok::Sym(')' | ']' | '}') => {
                 depth = depth.saturating_sub(1);
@@ -887,12 +915,12 @@ fn matching(tokens: &[Token], open: usize) -> Option<usize> {
 }
 
 /// Splits on `sep` outside any brackets.
-fn split_top_level(tokens: &[Token], sep: char) -> Vec<&[Token]> {
+fn split_top_level<'t>(tokens: &'t [Token<'t>], sep: char) -> Vec<&'t [Token<'t>]> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
     for (i, t) in tokens.iter().enumerate() {
-        match t.tok {
+        match t.tok() {
             Tok::Sym('(' | '[' | '{') => depth += 1,
             Tok::Sym(')' | ']' | '}') => depth = depth.saturating_sub(1),
             Tok::Sym(c) if c == sep && depth == 0 => {
@@ -913,20 +941,25 @@ fn split_top_level(tokens: &[Token], sep: char) -> Vec<&[Token]> {
 
 /// The nets an expression names, one per bit, or `None` if it is not a
 /// plain net, bit select, part select, constant or concatenation of those.
-fn expr_bits(tokens: &[Token], scope: &Scope) -> Option<Vec<String>> {
+fn expr_bits(tokens: &[Token<'_>], scope: &Scope) -> Option<Vec<String>> {
     let mut pos = 0;
     let bits = primary(tokens, &mut pos, scope, 0)?;
     (pos == tokens.len()).then_some(bits)
 }
 
-fn primary(tokens: &[Token], pos: &mut usize, scope: &Scope, depth: usize) -> Option<Vec<String>> {
+fn primary(
+    tokens: &[Token<'_>],
+    pos: &mut usize,
+    scope: &Scope,
+    depth: usize,
+) -> Option<Vec<String>> {
     if depth > MAX_NESTING {
         return None;
     }
-    match &tokens.get(*pos)?.tok {
+    match &tokens.get(*pos)?.tok() {
         Tok::Ident(name) => {
             *pos += 1;
-            if tokens.get(*pos).map(|t| &t.tok) != Some(&Tok::Sym('[')) {
+            if tokens.get(*pos).map(|t| t.tok()) != Some(Tok::Sym('[')) {
                 return Some(scope.bits(name));
             }
             let end = matching(tokens, *pos)?;
@@ -949,13 +982,13 @@ fn primary(tokens: &[Token], pos: &mut usize, scope: &Scope, depth: usize) -> Op
             *pos += 1;
             // Replication: {N{...}}
             if let (Some(Tok::Num(n)), Some(Tok::Sym('{'))) = (
-                tokens.get(*pos).map(|t| &t.tok),
-                tokens.get(*pos + 1).map(|t| &t.tok),
+                tokens.get(*pos).map(|t| t.tok()),
+                tokens.get(*pos + 1).map(|t| t.tok()),
             ) {
                 let count: usize = n.parse().ok()?;
                 *pos += 1;
                 let inner = primary(tokens, pos, scope, depth + 1)?;
-                if tokens.get(*pos)?.tok != Tok::Sym('}') {
+                if tokens.get(*pos)?.tok() != Tok::Sym('}') {
                     return None;
                 }
                 *pos += 1;
@@ -969,7 +1002,7 @@ fn primary(tokens: &[Token], pos: &mut usize, scope: &Scope, depth: usize) -> Op
                 if i64::try_from(bits.len()).ok()? > MAX_BUS_WIDTH {
                     return None;
                 }
-                match tokens.get(*pos)?.tok {
+                match tokens.get(*pos)?.tok() {
                     Tok::Sym(',') => *pos += 1,
                     Tok::Sym('}') => {
                         *pos += 1;

@@ -246,11 +246,11 @@ fn names(inputs: &Inputs, text: &str, s: &Settings) -> String {
             Ok(graph) => {
                 collect(
                     "net".to_owned(),
-                    graph.nets().iter().map(|n| n.name.as_str()).collect(),
+                    graph.nets().iter().map(|n| &*n.name).collect(),
                 );
                 collect(
                     "instance".to_owned(),
-                    graph.instances().iter().map(|l| l.path.as_str()).collect(),
+                    graph.instances().iter().map(|l| &*l.path).collect(),
                 );
             }
             Err(e) => note = Some(format!("note: nets and instances not searched: {e}")),

@@ -200,10 +200,11 @@ impl Server {
         );
         let named: Vec<(&str, Comparison)> = best
             .into_iter()
-            .map(|(i, c)| (g.instance(i).path.as_str(), c))
+            .map(|(i, c)| (&*g.instance(i).path, c))
             .collect();
         Ok(Json(matches(&query, named, |path| {
-            g.instance_id(path).map(|i| g.instance(i).master.clone())
+            g.instance_id(path)
+                .map(|i| g.instance(i).master.to_string())
         })))
     }
 
@@ -252,12 +253,12 @@ impl Server {
             collect(
                 "net",
                 "netlist",
-                g.nets().iter().map(|n| n.name.as_str()).collect(),
+                g.nets().iter().map(|n| &*n.name).collect(),
             );
             collect(
                 "instance",
                 "netlist",
-                g.instances().iter().map(|l| l.path.as_str()).collect(),
+                g.instances().iter().map(|l| &*l.path).collect(),
             );
         }
         found.sort_by(|a, b| {

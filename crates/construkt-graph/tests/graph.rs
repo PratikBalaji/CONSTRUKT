@@ -1,5 +1,7 @@
 //! Connectivity graph: flattening, net merging and queries.
 
+use std::sync::Arc;
+
 use std::fmt::Write as _;
 
 use construkt_graph::{BuildLimits, Connectivity, Direction, GraphError};
@@ -57,7 +59,7 @@ fn flattens_hierarchy_and_merges_nets_across_ports() {
     assert_eq!(pins_on(&g, "z"), ["h1/g1.B", "h2/g1.B"]);
     // Inner names are aliases of the top-level name.
     let mid = g.net(g.net_id("mid").unwrap());
-    assert_eq!(mid.aliases, ["h1/y", "h2/a"]);
+    assert_eq!(mid.aliases, [Arc::from("h1/y"), Arc::from("h2/a")]);
     assert_eq!(g.net_id("h2/a"), g.net_id("mid"));
     // Internal nets keep their hierarchical name.
     assert_eq!(pins_on(&g, "h1/n"), ["h1/g1.Y", "h1/g2.A"]);
@@ -72,7 +74,7 @@ fn directions_come_from_cell_definitions() {
         .iter()
         .map(|p| g.pin(*p))
         .filter(|(_, pin)| pin.direction == Direction::Output)
-        .map(|(leaf, _)| leaf.path.as_str())
+        .map(|(leaf, _)| &*leaf.path)
         .collect();
     assert_eq!(drivers, ["h1/g2"]);
     let ports: Vec<_> = g
@@ -173,13 +175,13 @@ fn neighbors_and_trace_skip_high_fanout_nets() {
     let neighbors: Vec<_> = g
         .neighbors(h1g1, 100)
         .into_iter()
-        .map(|(i, _)| g.instance(i).path.as_str())
+        .map(|(i, _)| &*g.instance(i).path)
         .collect();
     assert_eq!(neighbors, ["h1/g2", "h2/g1"], "h2/g1 shares net z");
     let without_z: Vec<_> = g
         .neighbors(h1g1, 1)
         .into_iter()
-        .map(|(i, _)| g.instance(i).path.as_str())
+        .map(|(i, _)| &*g.instance(i).path)
         .collect();
     assert!(without_z.is_empty(), "every net of h1/g1 has 2 pins");
 

@@ -70,13 +70,13 @@ The design is the gate-level netlist of Caravel's example user project: a wrappe
 | Pins found | 1,812,541 vs 1,812,541 |
 | Connected nets with identical pin sets | **760 / 760** |
 | Load and flatten time | **1.7 s** (CONSTRUKT: 1.2 s parse + 0.5 s graph) vs 70 s (SpyDrNet) |
-| Peak memory | about 1 GB |
+| Peak memory | **650 MB** (was 1.07 GB) |
 
 Two spelling differences had to be bridged in the comparison script, not in CONSTRUKT: SpyDrNet keeps the leading backslash of escaped names (`\clkbuf_0_counter.clk`), and it models `assign` statements as pseudo-cells instead of plain wires.
 
 The SPICE and CDL readers were checked on all of `sky130_fd_sc_hd`: all 437 `.spice` files (8,349 devices) and all 437 `.cdl` files (5,410 devices, with pin directions from `*.PININFO`) parse with no errors or warnings. The device counts match a plain line count of each file. All 2,218 Verilog files in the library also parse. The behavioral models produce expected warnings for skipped simulation-only code.
 
-**Honest limit:** memory is about 600 bytes per pin today, because every pin and path is stored as its own string. Sharing repeated names is an easy future win.
+Memory went from 1.07 GB to 650 MB with two changes. While reading, each of the file's roughly 20 million words now points into the file's text instead of holding a copy. Line numbers are worked out only when a warning needs one. In the finished wiring diagram, cell names, pin names and the name lookups share one copy of each name, so the diagram itself went from 209 MB to 180 MB, about 100 bytes per pin (measured by counting allocations). The peak is now while reading, when the file's text, its words and the parsed netlist are all in memory at once.
 
 ## 5. Look-alike search with design fingerprints
 
