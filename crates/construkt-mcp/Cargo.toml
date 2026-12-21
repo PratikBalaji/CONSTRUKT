@@ -17,6 +17,7 @@ construkt-gds = { path = "../construkt-gds" }
 construkt-graph = { path = "../construkt-graph" }
 construkt-index = { path = "../construkt-index" }
 construkt-netlist = { path = "../construkt-netlist" }
+construkt-oasis = { path = "../construkt-oasis" }
 construkt-text = { path = "../construkt-text", optional = true }
 rmcp = { version = "3.16", features = ["server", "transport-io", "macros"] }
 serde = { version = "1", features = ["derive"] }

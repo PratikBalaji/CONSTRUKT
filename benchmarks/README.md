@@ -110,12 +110,33 @@ Every cell family in SKY130 comes with a one-line description written by the lib
 
 **Honest reading:** the text model is clearly better than name matching, but modest on this test. SKY130 names are abbreviations (`a21boi`, `dlxbn`) that a general text model has never seen. A typical miss is "2-input AND into first input of 4-input OR," which finds `or4b` (a 4-input OR with one inverted input) instead of `a2111o`. The model does best on ordinary prose. When you already have an example cell, the structural fingerprints in benchmark 5 are the better tool. The whole run, including loading the model and embedding all 437 descriptions, takes about 3 seconds on 4 CPU cores.
 
+## 7. OASIS files from different writers
+
+OASIS lets each writer pick its own shortcuts, so a reader that only handles one tool's files isn't much use. [`to_oasis.py`](to_oasis.py) saves the accuracy design three ways, with two separate tools, and benchmark 1's oracle (gdstk reading the same OASIS file, plus shapely) checks 2,000 random regions on each:
+
+| File | Written by | Size (GDSII: 4.2 MB) | Exact-match queries | Shapes |
+| --- | --- | --- | --- | --- |
+| `sky130_rows_gdstk.oas` | gdstk, compressed | 0.45 MB | **2,000 / 2,000** | 224,368 vs 224,368 |
+| `sky130_rows_klayout.oas` | KLayout, compressed blocks, name tables at the end | 0.35 MB | **2,000 / 2,000** | 224,368 vs 224,368 |
+| `sky130_rows_klayout_plain.oas` | KLayout, uncompressed | 0.53 MB | **2,000 / 2,000** | 224,368 vs 224,368 |
+
+Precision and recall are 100% on all three. The crate's own tests add small files from both writers that use every shape type (circles, trapezoids, paths with each end style, labels, every repeat pattern), checked against gdstk, plus hand-made files for the rarer parts of the format that neither writer produces, and 20,000 corrupted files that must give an error instead of a crash.
+
+Speed on the 8.1 M-shape design, saved as OASIS by KLayout:
+
+| File | Size | Read | Flatten and build index | Peak memory |
+| --- | --- | --- | --- | --- |
+| Hierarchical (`sky130_scale_klayout.oas`) | 0.35 MB | 18 ms | 3.7 s | 2.4 GB |
+| Already flat (`sky130_scale_klayout_flat.oas`) | 1.3 MB | 0.7 s | 3.3 s | 3.6 GB |
+
+Queries run on the same index whichever format the design came from, so query times match benchmark 2 within the noise of a shared VM (median 47 to 52 µs on this run). A flat file costs more memory because every shape is held once by the reader and again by the index.
+
 ## Reproducing
 
 ```sh
 # optional: also run benchmark 6
 export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/libonnxruntime.so
-./benchmarks/run.sh            # layout accuracy + speed, netlist accuracy, look-alike search (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, look-alike search (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.

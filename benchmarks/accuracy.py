@@ -7,7 +7,7 @@ identified by layer, datatype and bounding box in database units; a label by
 layer, datatype, position and text.
 
 Usage:
-    python accuracy.py <design.gds> <construkt repo> [--queries N] [--seed S]
+    python accuracy.py <design.gds|design.oas> <construkt repo> [--queries N] [--seed S]
 """
 
 import argparse
@@ -30,7 +30,10 @@ def to_dbu(v):
 
 
 def oracle_shapes(path):
-    lib = gdstk.read_gds(str(path))
+    if str(path).endswith(".oas"):
+        lib = gdstk.read_oas(str(path))
+    else:
+        lib = gdstk.read_gds(str(path))
     (top,) = lib.top_level()
     polys, keys = [], []
     for p in top.get_polygons(apply_repetitions=True, include_paths=True, depth=None):

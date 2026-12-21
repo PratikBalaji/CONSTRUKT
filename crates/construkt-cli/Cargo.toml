@@ -23,6 +23,7 @@ construkt-index = { version = "0.0.1", path = "../construkt-index" }
 construkt-mcp = { version = "0.0.1", path = "../construkt-mcp" }
 construkt-embed = { path = "../construkt-embed" }
 construkt-netlist = { path = "../construkt-netlist" }
+construkt-oasis = { path = "../construkt-oasis" }
 construkt-text = { path = "../construkt-text", optional = true }
 serde_json = "1"
 tokio = { version = "1", features = ["rt"] }

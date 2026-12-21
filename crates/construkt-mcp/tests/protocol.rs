@@ -256,6 +256,34 @@ async fn answers_netlist_questions() {
 }
 
 #[tokio::test]
+async fn serves_oasis_layouts() {
+    let oasis = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../construkt-oasis/tests/fixtures/features_klayout.oas"
+    ));
+    let server = construkt_mcp::load(&[oasis], &construkt_mcp::Options::default()).unwrap();
+    let client = serve(server).await;
+
+    let layouts = call(&client, "list_layouts", json!({})).await.unwrap();
+    let layout = &layouts["layouts"][0];
+    assert_eq!(layout["name"], "features_klayout");
+    // The answer key from gdstk: 144 flattened entries, 32 of them labels.
+    assert_eq!(layout["shapes"], 112);
+    assert_eq!(layout["labels"], 32);
+
+    let hits = call(
+        &client,
+        "query_region",
+        json!({"layout": "features_klayout", "x0": 0.5, "y0": 0.25, "x1": 0.5, "y1": 0.25, "layers": ["1/0"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hits["total"], 1);
+    assert_eq!(hits["shapes"][0]["bbox"], json!([0.0, 0.0, 1.0, 0.5]));
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn netlist_tools_explain_when_no_netlist_is_loaded() {
     let server = construkt_mcp::load(&[fixture()], &construkt_mcp::Options::default()).unwrap();
     let client = serve(server).await;

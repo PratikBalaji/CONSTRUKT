@@ -24,14 +24,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Summarize a GDSII layout: cells, top cells, element and layer counts.
+    /// Summarize a layout (GDSII or OASIS): cells, top cells, element and layer counts.
     Info {
-        /// GDSII file to read.
+        /// Layout file to read: GDSII or OASIS.
         file: PathBuf,
     },
     /// Find the shapes that touch a region.
     Query {
-        /// GDSII file to read.
+        /// Layout file to read: GDSII or OASIS.
         file: PathBuf,
         /// Region as x0,y0,x1,y1 in user units (usually micrometers).
         #[arg(long, value_parser = parse_region)]
@@ -85,11 +85,11 @@ enum Command {
     /// built from the same parts, instances wired the same way, or names
     /// that resemble some text.
     ///
-    /// Give GDSII layouts and/or netlists. Matching uses built-in design
+    /// Give layouts (GDSII, OASIS) and/or netlists. Matching uses built-in design
     /// fingerprints: no AI model and no network. Each match shows an
     /// overall score from 0 to 1 and which aspects agreed.
     Similar {
-        /// Files to search: GDSII layouts and/or netlists.
+        /// Files to search: layouts (GDSII, OASIS) and/or netlists.
         #[arg(required = true)]
         files: Vec<PathBuf>,
         /// Layout cells shaped like this cell.
@@ -122,7 +122,7 @@ enum Command {
     },
     /// Run an MCP server so AI agents can query these designs.
     ///
-    /// Give GDSII layouts and/or netlists (Verilog, SPICE). The agent can
+    /// Give layouts (GDSII, OASIS) and/or netlists (Verilog, SPICE). The agent can
     /// only see the files listed here. Speaks MCP over standard
     /// input/output; add it to your agent's MCP configuration.
     Mcp {
@@ -295,7 +295,7 @@ fn serve(files: &[PathBuf], options: &construkt_mcp::Options) -> Result<String, 
 }
 
 fn load(file: &PathBuf) -> Result<Library, String> {
-    construkt_gds::read_file(file).map_err(|e| format!("{}: {e}", file.display()))
+    construkt_oasis::read_layout_file(file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn single_top(library: &Library) -> Result<String, String> {

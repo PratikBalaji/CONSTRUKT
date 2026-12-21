@@ -7,6 +7,9 @@
 //!     design.gds TOP queries.json > results.json
 //! ```
 //!
+//! The layout may be GDSII or OASIS (`.oas`); the format is detected from
+//! the file's first bytes.
+//!
 //! `queries.json` is a list of `[x0, y0, x1, y1]` regions in database units.
 //! The output holds one result list per query plus build and query timings.
 
@@ -19,11 +22,11 @@ use serde_json::{json, Value};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [gds, top, queries] = &args[..] else {
-        return Err("usage: batch_query <file.gds> <top cell> <queries.json>".into());
+        return Err("usage: batch_query <layout.gds|.oas> <top cell> <queries.json>".into());
     };
 
     let started = Instant::now();
-    let library = construkt_gds::read_file(gds)?;
+    let library = construkt_oasis::read_layout_file(gds)?;
     let read_ms = started.elapsed().as_secs_f64() * 1e3;
 
     let started = Instant::now();

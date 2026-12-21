@@ -1,7 +1,7 @@
 //! An [MCP](https://modelcontextprotocol.io) server that lets AI agents
 //! query chip designs through CONSTRUKT.
 //!
-//! The server is started with a fixed list of layout (GDSII) and netlist
+//! The server is started with a fixed list of layout (GDSII, OASIS) and netlist
 //! (Verilog, SPICE) files. Agents refer to layouts by a short name (the file
 //! stem) and can never ask the server to open another path. All netlist
 //! files together form one design. All tools are read-only and results are
@@ -147,7 +147,7 @@ impl std::fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// Loads `paths`: GDSII layouts are indexed one by one, netlist files
+/// Loads `paths`: layouts (GDSII or OASIS) are indexed one by one, netlist files
 /// (recognized by extension, see [`Format::from_path`]) are joined into one
 /// design, and documents (`.md`, `.txt`, `.rst`) are read for the text
 /// model.
@@ -240,7 +240,7 @@ fn load_layouts(
             message,
         };
         let path = path.canonicalize().map_err(|e| fail(e.to_string()))?;
-        let library = construkt_gds::read_file(&path).map_err(|e| fail(e.to_string()))?;
+        let library = construkt_oasis::read_layout_file(&path).map_err(fail)?;
         let top_name = match top {
             Some(t) => t.to_owned(),
             None => only_top(&library).map_err(fail)?,

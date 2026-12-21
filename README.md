@@ -39,14 +39,15 @@ Chips first:
 
 ## Status
 
-Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE connectivity graph, built-in design fingerprints for look-alike search and the MCP server for AI agents all work, each checked against an independent tool or answer key. An optional local text model can also search designs and documents by meaning. OASIS is next. Contributions and ideas are welcome.
+Early but real: the GDSII and OASIS readers, the exact geometry index, the Verilog/SPICE connectivity graph, built-in design fingerprints for look-alike search and the MCP server for AI agents all work, each checked against an independent tool or answer key. An optional local text model can also search designs and documents by meaning. Next up is a hierarchy-aware index for full-chip designs. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
 | Crate | Purpose |
 | --- | --- |
 | `construkt-core` | Shared types: points, rects, layers, cells |
-| `construkt-gds` | GDSII reader and writer (OASIS planned) |
+| `construkt-gds` | GDSII reader and writer |
+| `construkt-oasis` | OASIS reader (compressed or not), with automatic format detection |
 | `construkt-index` | Hierarchy flattening and exact R-tree region queries |
 | `construkt-netlist` | Structural Verilog and SPICE/CDL netlist readers |
 | `construkt-graph` | Connectivity graph: nets, pins, drivers, tracing between cells |
@@ -64,6 +65,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | Region queries vs. an independent oracle (gdstk + shapely) | **12,000 / 12,000 exact matches**, 100% precision and recall |
 | AI agent answering engineering questions via MCP only | **13 / 13 correct** (Claude Sonnet) |
 | 8.1 M-shape design | indexed in 3.2 s, **35 µs** median query |
+| OASIS reader vs. gdstk, on files from three different writers | **2,000 / 2,000 exact** on each, compressed and uncompressed |
 | Real SKY130 chip netlist (487k cells, 1.8 M pins) vs. SpyDrNet | **760 / 760 nets identical**, loaded in 1.7 s (SpyDrNet: 70 s) |
 | Look-alike search: does each SKY130 cell find its other drive strengths? | in top 5 for **85–94%** of cells (random: under 1%), no AI model |
 | Optional text model: find a SKY130 cell from its one-line description | top 5 for **25%** (fuzzy names: 16%, random: about 3%) |
@@ -84,7 +86,7 @@ git clone https://github.com/PratikBalaji/CONSTRUKT
 cd CONSTRUKT
 cargo test
 
-# Summarize any GDSII layout
+# Summarize any GDSII or OASIS layout
 cargo run -p construkt-cli -- info crates/construkt-gds/tests/fixtures/gdstk_inverter.gds
 
 # Which shapes touch the point (1.5 µm, 4 µm)?
@@ -113,7 +115,7 @@ cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counte
 6. LLM-facing query API that cites source coordinates
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
 8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout and netlist; agent netlist questions to follow
-9. OASIS reader
+9. ~~OASIS reader~~ ✅
 
 ## License
 

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/construkt-core",
     "crates/construkt-gds",
+    "crates/construkt-oasis",
     "crates/construkt-netlist",
     "crates/construkt-index",
     "crates/construkt-graph",
