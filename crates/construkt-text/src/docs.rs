@@ -73,12 +73,13 @@ pub fn passages(text: &str) -> Vec<(usize, String)> {
         let Some((text, starts)) = paragraph.take() else {
             return;
         };
+        // Pieces come in order, so the line cursor only moves forward.
+        let mut next = 0;
         for (at, piece) in cut(&text) {
-            let line = starts
-                .iter()
-                .take_while(|&&(offset, _)| offset <= at)
-                .last()
-                .map_or(1, |&(_, line)| line);
+            while next + 1 < starts.len() && starts[next + 1].0 <= at {
+                next += 1;
+            }
+            let line = starts[next].1;
             match current {
                 Some((_, body)) if body.len() + piece.len() < TARGET => {
                     body.push('\n');
