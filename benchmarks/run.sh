@@ -35,6 +35,10 @@ for v in klayout klayout_flat; do
   echo "speed, $v:"; "$PY" speed.py "$WORK/sky130_scale_$v.oas" "$REPO"
 done
 
+echo "== Speed at chip scale (808 M shapes)"
+"$PY" tile.py "$WORK/sky130_scale.gds" "$WORK/sky130_chip.gds"
+"$PY" speed.py "$WORK/sky130_chip.gds" "$REPO"
+
 echo "== Netlist readers on every SKY130 cell (SPICE, CDL, Verilog)"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-netlist --example parse
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-graph --example dump_pins

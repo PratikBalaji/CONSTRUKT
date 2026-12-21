@@ -87,7 +87,7 @@ pub(crate) struct Design {
 /// Choices for [`load`].
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Top cell to flatten in every layout. Default: each layout's only top cell.
+    /// Top cell to index in every layout. Default: each layout's only top cell.
     pub layout_top: Option<String>,
     /// Top module of the netlist design. Default: its only top module.
     pub netlist_top: Option<String>,

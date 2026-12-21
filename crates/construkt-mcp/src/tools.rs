@@ -1,6 +1,7 @@
 //! The MCP tools. Every tool is read-only and every list is capped.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use construkt_core::{Layer, Point, Rect};
@@ -19,6 +20,10 @@ use crate::{Design, Layout};
 pub(crate) const MAX_RESULTS: usize = 1000;
 /// Items returned when the agent does not say.
 const DEFAULT_RESULTS: usize = 100;
+
+/// Matches counted before a search stops, so a query over a whole
+/// full-chip design answers quickly instead of listing billions of shapes.
+const MAX_SCANNED: usize = 100_000;
 
 const INSTRUCTIONS: &str = "\
 CONSTRUKT answers questions about chip designs using the original design \
@@ -123,7 +128,7 @@ pub struct LayoutSummary {
     pub name: String,
     /// File name (without directories).
     pub file: String,
-    /// Top cell that was flattened.
+    /// Top cell that was indexed.
     pub top_cell: String,
     /// Size of one database unit in meters.
     pub meters_per_db_unit: f64,
@@ -131,13 +136,13 @@ pub struct LayoutSummary {
     pub user_units_per_db_unit: f64,
     /// Number of cells in the library.
     pub cells: usize,
-    /// Number of geometric shapes (polygons and wires) after flattening, not counting labels.
-    pub shapes: usize,
-    /// Number of text labels after flattening.
-    pub labels: usize,
+    /// Number of geometric shapes (polygons and wires), counting every copy, not counting labels.
+    pub shapes: u64,
+    /// Number of text labels, counting every copy.
+    pub labels: u64,
     /// Bounding box of the whole design in user units: [x0, y0, x1, y1].
     pub bounds: Option<[f64; 4]>,
-    /// Item count per layer after flattening (shapes and labels).
+    /// Item count per layer, counting every copy (shapes and labels).
     pub layers: Vec<LayerCount>,
 }
 
@@ -147,7 +152,7 @@ pub struct LayerCount {
     /// "LAYER/DATATYPE".
     pub layer: String,
     /// Number of shapes.
-    pub shapes: usize,
+    pub shapes: u64,
 }
 
 /// Result of `list_layouts`.
@@ -231,6 +236,9 @@ pub struct ShapeHit {
 pub struct ShapeList {
     /// Total matches, which may exceed the number returned.
     pub total: usize,
+    /// `false` if counting stopped at 100,000 matches: `total` is then a
+    /// lower bound. Narrow the region or the layers to see everything.
+    pub complete: bool,
     /// The shapes.
     pub shapes: Vec<ShapeHit>,
 }
@@ -282,11 +290,7 @@ impl Server {
             .iter()
             .map(|(name, layout)| {
                 let units = layout.library.units;
-                let labels = layout
-                    .index
-                    .iter()
-                    .filter(|h| matches!(h.shape.geometry, Geometry::Label { .. }))
-                    .count();
+                let labels = layout.index.label_count();
                 LayoutSummary {
                     name: name.clone(),
                     file: layout
@@ -390,7 +394,7 @@ impl Server {
             uses: Vec::new(),
             used_by: Vec::new(),
         };
-        let mut layers: BTreeMap<Layer, usize> = BTreeMap::new();
+        let mut layers: BTreeMap<Layer, u64> = BTreeMap::new();
         let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
         for element in &cell.elements {
             match element {
@@ -480,9 +484,19 @@ impl Server {
             Point::new(to_db(p.x0, units), to_db(p.y0, units)),
             Point::new(to_db(p.x1, units), to_db(p.y1, units)),
         );
-        let hits = layout.index.query(region, layers.as_deref());
+        let mut hits = Vec::new();
+        let complete = layout.index.query_each(region, layers.as_deref(), |hit| {
+            hits.push(hit);
+            if hits.len() < MAX_SCANNED {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        });
+        hits.sort_by_key(|h| (h.shape.layer, h.shape.bbox.min().x, h.shape.bbox.min().y));
         Ok(Json(ShapeList {
             total: hits.len(),
+            complete,
             shapes: hits
                 .iter()
                 .take(cap(p.limit))
@@ -507,17 +521,29 @@ impl Server {
         let layout = self.layout(&p.layout)?;
         let units = layout.library.units;
         let needle = p.text.to_lowercase();
-        let matches: Vec<Hit<'_>> = layout
-            .index
-            .iter()
-            .filter(|h| match &h.shape.geometry {
-                Geometry::Label { text, .. } if p.exact => *text == p.text,
-                Geometry::Label { text, .. } => text.to_lowercase().contains(&needle),
-                Geometry::Polygon(_) | Geometry::Wire { .. } => false,
-            })
-            .collect();
+        let mut matches: Vec<Hit<'_>> = Vec::new();
+        let mut complete = true;
+        layout.index.find_labels(
+            |text| {
+                if p.exact {
+                    text == p.text
+                } else {
+                    text.to_lowercase().contains(&needle)
+                }
+            },
+            |hit| {
+                matches.push(hit);
+                complete = matches.len() < MAX_SCANNED;
+                if complete {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            },
+        );
         Ok(Json(ShapeList {
             total: matches.len(),
+            complete,
             shapes: matches
                 .iter()
                 .take(cap(p.limit))
@@ -602,6 +628,6 @@ fn shape_hit(layout: &Layout, hit: &Hit<'_>, units: Units) -> ShapeHit {
         width,
         text,
         cell: hit.cell.to_owned(),
-        instance_path: layout.index.instance_path(hit.placement),
+        instance_path: layout.index.instance_path(&hit.placement),
     }
 }

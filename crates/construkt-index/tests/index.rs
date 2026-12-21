@@ -79,7 +79,7 @@ fn places_references_in_world_coordinates() {
     let hits = index.query(rect(995, 5, 995, 5), None);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].cell, "LEAF");
-    assert_eq!(index.instance_path(hits[0].placement), "TOP/LEAF#e0");
+    assert_eq!(index.instance_path(&hits[0].placement), "TOP/LEAF#e0");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn expands_arrays_with_positions_in_the_path() {
     assert_eq!(index.len(), 6);
     let hits = index.query(rect(205, 105, 205, 105), Some(&[M1]));
     assert_eq!(hits.len(), 1);
-    assert_eq!(index.instance_path(hits[0].placement), "TOP/BIT#e0[2,1]");
+    assert_eq!(index.instance_path(&hits[0].placement), "TOP/BIT#e0[2,1]");
 }
 
 #[test]
@@ -343,5 +343,5 @@ fn indexes_gdstk_fixture() {
         }]),
     );
     assert_eq!(hits.len(), 1);
-    assert_eq!(index.instance_path(hits[0].placement), "TOP/INV#e1[3,1]");
+    assert_eq!(index.instance_path(&hits[0].placement), "TOP/INV#e1[3,1]");
 }
