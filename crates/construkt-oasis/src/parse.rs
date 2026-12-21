@@ -811,8 +811,8 @@ impl Parser {
             .modal
             .circle_radius
             .ok_or_else(|| b.error("CIRCLE without a radius"))?;
-        let points =
-            circle_points(Point::new(x, y), r).ok_or_else(|| b.error("circle too large"))?;
+        let points = circle_points(Point::new(x, y), r, self.limits.max_points)
+            .map_err(|why| b.error(why))?;
         self.place(
             b,
             cell,
@@ -1214,31 +1214,45 @@ fn translate(element: &Element, d: Point) -> Option<Element> {
 
 /// A circle as a polygon whose corners lie on the circle, with enough
 /// corners that no edge strays more than half a database unit inside it.
-fn circle_points(center: Point, r: i64) -> Option<Vec<Point>> {
+///
+/// A huge circle that would need more than `max_points` corners is an
+/// error rather than a coarser polygon, which would lose real geometry.
+fn circle_points(center: Point, r: i64, max_points: u64) -> Result<Vec<Point>, &'static str> {
+    const TOO_FAR: &str = "circle reaches past the coordinate range";
     if r == 0 {
-        return Some(vec![center]);
+        return Ok(vec![center]);
     }
     // Precision loss is irrelevant at chip scales (|r| < 2^53).
     #[allow(clippy::cast_precision_loss)]
     let radius = r as f64;
     // Sagitta r(1 - cos(pi/n)) <= 0.5  =>  n >= pi / acos(1 - 0.5/r).
     let n = (std::f64::consts::PI / (1.0 - 0.5 / radius).clamp(-1.0, 1.0).acos()).ceil();
+    #[allow(clippy::cast_precision_loss)]
+    if n > max_points as f64 {
+        return Err("circle needs more corners than the point limit allows");
+    }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let n = n.clamp(8.0, 4096.0) as usize;
+    let n = n.max(8.0) as usize;
     let mut points = Vec::with_capacity(n);
     for i in 0..n {
         #[allow(clippy::cast_precision_loss)]
         let t = std::f64::consts::TAU * i as f64 / n as f64;
         #[allow(clippy::cast_possible_truncation)]
         let p = Point::new(
-            center.x.checked_add((radius * t.cos()).round() as i64)?,
-            center.y.checked_add((radius * t.sin()).round() as i64)?,
+            center
+                .x
+                .checked_add((radius * t.cos()).round() as i64)
+                .ok_or(TOO_FAR)?,
+            center
+                .y
+                .checked_add((radius * t.sin()).round() as i64)
+                .ok_or(TOO_FAR)?,
         );
         if points.last() != Some(&p) {
             points.push(p);
         }
     }
-    Some(points)
+    Ok(points)
 }
 
 #[cfg(test)]
@@ -1263,12 +1277,32 @@ mod tests {
 
     #[test]
     fn circles_stay_close_to_round() {
-        let points = circle_points(Point::new(0, 0), 1000).unwrap();
-        assert!(points.len() >= 8);
-        for p in &points {
+        for r in [1000, 100_000_000] {
+            let points = circle_points(Point::new(0, 0), r, 10_000_000).unwrap();
+            assert!(points.len() >= 8);
             #[allow(clippy::cast_precision_loss)]
-            let d = ((p.x * p.x + p.y * p.y) as f64).sqrt();
-            assert!((d - 1000.0).abs() <= 0.75, "{d}");
+            let radius = r as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let distance = |x: f64, y: f64| x.hypot(y) - radius;
+            for (i, p) in points.iter().enumerate() {
+                let q = points[(i + 1) % points.len()];
+                #[allow(clippy::cast_precision_loss)]
+                let (px, py, qx, qy) = (p.x as f64, p.y as f64, q.x as f64, q.y as f64);
+                assert!(
+                    distance(px, py).abs() <= 0.75,
+                    "corner off by {}",
+                    distance(px, py)
+                );
+                // The middle of each edge is where it strays furthest inside.
+                let mid = distance(f64::midpoint(px, qx), f64::midpoint(py, qy));
+                assert!(mid >= -1.25, "edge {i} of r={r} is {mid} inside");
+            }
         }
+    }
+
+    #[test]
+    fn huge_circles_hit_the_point_limit_instead_of_getting_coarse() {
+        let err = circle_points(Point::new(0, 0), 100_000_000, 4096).unwrap_err();
+        assert!(err.contains("point limit"), "{err}");
     }
 }

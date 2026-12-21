@@ -307,7 +307,12 @@ impl<'a> Builder<'a> {
             if let ChildKind::Array { first, .. } = &mut child.kind {
                 *first = data.reach.map_or([0.0; 4], |r| base.map_box(r));
             }
-            let child_bbox = data.bbox.map(|b| spread(&child.kind, base.map_box(b)));
+            let child_bbox = data.bbox.map(|b| {
+                spread(
+                    &child.kind,
+                    magnified_bbox(base.map_box(b), data, base.scale()),
+                )
+            });
             let child_reach = data.reach.map(|r| spread(&child.kind, base.map_box(r)));
             bbox = union(bbox, child_bbox);
             reach_box = union(reach_box, child_reach);
@@ -343,6 +348,23 @@ impl<'a> Builder<'a> {
 
 /// The box around every copy of an array, given the box of the first.
 /// The copies sit on a grid, so the farthest ones are at its corners.
+/// A child's mapped box, widened when the placement is magnified.
+///
+/// Wire widths do not simply scale with the box: an absolute (negative
+/// GDSII) width stays the same, and an odd width rounds its half width in
+/// the child's units before it is magnified (width 1 at magnification 100
+/// is 100 wide, though its box in the child is 0 wide). Growing by half the
+/// widest absolute width plus one child unit covers both. At
+/// magnification 1 the mapped box is already exact.
+fn magnified_bbox(b: [f64; 4], data: &CellData, scale: f64) -> [f64; 4] {
+    #[allow(clippy::float_cmp)]
+    if scale == 1.0 {
+        return b;
+    }
+    let m = to_f64(data.absolute_width) / 2.0 + scale + 1.0;
+    [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
+}
+
 fn spread(kind: &ChildKind, b: [f64; 4]) -> [f64; 4] {
     let ChildKind::Array {
         columns,

@@ -4,7 +4,7 @@ use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{schemars, tool, tool_router, ErrorData};
 use serde::{Deserialize, Serialize};
 
-use crate::tools::{cap, shape_hit, Server, ShapeHit};
+use crate::tools::{cap, shape_hit, Server, ShapeHit, MAX_SCANNED};
 
 /// Parameters for `compare_layout_netlist`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -80,6 +80,9 @@ pub struct LocateNetResult {
     pub scope: String,
     /// Number of labels found.
     pub total: usize,
+    /// `false` if the search stopped early (at 100,000 labels) and `total`
+    /// is a lower bound.
+    pub complete: bool,
     /// The labels, with position and instance path.
     pub labels: Vec<ShapeHit>,
 }
@@ -148,12 +151,13 @@ impl Server {
         let id = g.net_id(&p.net).ok_or_else(|| {
             ErrorData::invalid_params(format!("no net named {:?}; try find_nets", p.net), None)
         })?;
-        let mut hits = construkt_xref::net_labels(&layout.index, g, id, true);
+        let mut found = construkt_xref::net_labels(&layout.index, g, id, true, MAX_SCANNED);
         let mut scope = "top cell";
-        if hits.is_empty() {
-            hits = construkt_xref::net_labels(&layout.index, g, id, false);
+        if found.hits.is_empty() {
+            found = construkt_xref::net_labels(&layout.index, g, id, false, MAX_SCANNED);
             scope = "anywhere";
         }
+        let hits = found.hits;
         let units = layout.library.units;
         let net = g.net(id);
         Ok(Json(LocateNetResult {
@@ -161,6 +165,7 @@ impl Server {
             pins: net.pins.len(),
             scope: scope.to_owned(),
             total: hits.len(),
+            complete: found.complete,
             labels: hits
                 .iter()
                 .take(cap(p.limit))

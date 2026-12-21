@@ -209,6 +209,17 @@ fn skipping_never_misses_a_shape() {
         assert_eq!(all.len() as u64, index.len(), "seed {seed}");
 
         let bounds = index.bounds().unwrap();
+        for hit in &all {
+            let (lo, hi) = (hit.shape.bbox.min(), hit.shape.bbox.max());
+            assert!(
+                bounds.min().x <= lo.x
+                    && bounds.min().y <= lo.y
+                    && hi.x <= bounds.max().x
+                    && hi.y <= bounds.max().y,
+                "seed {seed}: {:?} outside bounds {bounds:?}",
+                hit.shape.bbox
+            );
+        }
         let mut rng = Rng(seed ^ 0xABCD);
         let span = (bounds.max().x - bounds.min().x).max(bounds.max().y - bounds.min().y) + 1;
         for _ in 0..150 {

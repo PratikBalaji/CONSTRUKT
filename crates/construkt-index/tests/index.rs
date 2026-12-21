@@ -195,6 +195,33 @@ fn odd_width_wires_keep_their_full_width() {
 }
 
 #[test]
+fn bounds_cover_wires_in_magnified_cells() {
+    let magnified = |m: f64| Transform {
+        magnification: m,
+        ..Transform::IDENTITY
+    };
+    // An absolute width keeps 100 at magnification 0.1: y = -50..50.
+    let lib = library(vec![
+        cell("W", vec![wire(-100, PathEnd::Flush, &[(0, 0), (100, 0)])]),
+        cell("TOP", vec![reference("W", 0, 0, magnified(0.1))]),
+    ]);
+    let index = LayoutIndex::build(&lib, "TOP").unwrap();
+    let b = index.bounds().unwrap();
+    assert!(b.min().y <= -50 && b.max().y >= 50, "{b:?}");
+    assert!(hits(&index, 5, 49));
+
+    // Width 1 at magnification 100 is 100 wide: y = -50..50.
+    let lib = library(vec![
+        cell("W", vec![wire(1, PathEnd::Flush, &[(0, 0), (1, 0)])]),
+        cell("TOP", vec![reference("W", 0, 0, magnified(100.0))]),
+    ]);
+    let index = LayoutIndex::build(&lib, "TOP").unwrap();
+    let b = index.bounds().unwrap();
+    assert!(b.min().y <= -50 && b.max().y >= 50, "{b:?}");
+    assert!(hits(&index, 50, 49));
+}
+
+#[test]
 fn round_ends_are_round_not_square() {
     // Width 20: each end is a half disk of radius 10.
     let lib = library(vec![cell(

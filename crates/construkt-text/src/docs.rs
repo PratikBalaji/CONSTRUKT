@@ -62,16 +62,23 @@ pub fn passages(text: &str) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut heading: Option<String> = None;
     let mut current: Option<(usize, String)> = None;
-    let mut paragraph: Option<(usize, String)> = None;
+    // A paragraph being read: its text, and where in that text each source
+    // line starts (byte offset, line number), so a cut piece knows its line.
+    let mut paragraph: Option<(String, Vec<(usize, usize)>)> = None;
 
-    let flush_paragraph = |paragraph: &mut Option<(usize, String)>,
+    let flush_paragraph = |paragraph: &mut Option<(String, Vec<(usize, usize)>)>,
                            current: &mut Option<(usize, String)>,
                            out: &mut Vec<(usize, String)>,
                            heading: &Option<String>| {
-        let Some((line, text)) = paragraph.take() else {
+        let Some((text, starts)) = paragraph.take() else {
             return;
         };
-        for piece in cut(&text) {
+        for (at, piece) in cut(&text) {
+            let line = starts
+                .iter()
+                .take_while(|&&(offset, _)| offset <= at)
+                .last()
+                .map_or(1, |&(_, line)| line);
             match current {
                 Some((_, body)) if body.len() + piece.len() < TARGET => {
                     body.push('\n');
@@ -108,11 +115,12 @@ pub fn passages(text: &str) -> Vec<(usize, String)> {
             continue;
         }
         match &mut paragraph {
-            Some((_, body)) => {
+            Some((body, starts)) => {
                 body.push(' ');
+                starts.push((body.len(), i + 1));
                 body.push_str(line.trim());
             }
-            None => paragraph = Some((i + 1, line.trim().to_owned())),
+            None => paragraph = Some((line.trim().to_owned(), vec![(0, i + 1)])),
         }
     }
     flush_paragraph(&mut paragraph, &mut current, &mut out, &heading);
@@ -125,8 +133,8 @@ pub fn passages(text: &str) -> Vec<(usize, String)> {
 }
 
 /// Cuts a long paragraph at spaces into pieces of at most [`MAX_PASSAGE`]
-/// bytes.
-fn cut(text: &str) -> Vec<String> {
+/// bytes, each with the byte offset in `text` where it starts.
+fn cut(text: &str) -> Vec<(usize, String)> {
     let mut pieces = Vec::new();
     let mut rest = text;
     while rest.len() > MAX_PASSAGE {
@@ -135,11 +143,11 @@ fn cut(text: &str) -> Vec<String> {
             end -= 1;
         }
         let at = rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end);
-        pieces.push(rest[..at].to_owned());
+        pieces.push((text.len() - rest.len(), rest[..at].to_owned()));
         rest = rest[at..].trim_start();
     }
     if !rest.is_empty() {
-        pieces.push(rest.to_owned());
+        pieces.push((text.len() - rest.len(), rest.to_owned()));
     }
     pieces
 }
@@ -156,6 +164,23 @@ mod tests {
         assert!(parts.len() >= 3, "{}", parts.len());
         assert!(parts.iter().all(|(_, p)| p.len() <= MAX_PASSAGE + 1));
         assert!(parts.iter().all(|(_, p)| !p.contains("flipfl ")));
+    }
+
+    #[test]
+    fn cut_pieces_start_on_their_own_line() {
+        // One paragraph of 60 lines; every word names the line it is on.
+        let lines: Vec<String> = (1..=60)
+            .map(|n| format!("w{n:02}a w{n:02}b w{n:02}c w{n:02}d w{n:02}e w{n:02}f"))
+            .collect();
+        let text = lines.join("\n");
+        let parts = passages(&text);
+        assert!(parts.len() >= 2, "{}", parts.len());
+        assert_eq!(parts[0].0, 1);
+        for (line, body) in &parts {
+            // The piece's first word is on the line it reports.
+            let first = body.split(' ').next().unwrap();
+            assert!(lines[line - 1].contains(first), "line {line}: {first:?}");
+        }
     }
 
     #[test]

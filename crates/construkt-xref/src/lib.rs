@@ -47,8 +47,8 @@
 //! assert_eq!(report.labels.naming_a_net, 1); // the label "a" is net a
 //!
 //! let a = graph.net_id("a").unwrap();
-//! let found = construkt_xref::net_labels(&index, &graph, a, true);
-//! assert_eq!(found[0].shape.bbox.min(), Point::new(5, 5));
+//! let found = construkt_xref::net_labels(&index, &graph, a, true, 10);
+//! assert_eq!(found.hits[0].shape.bbox.min(), Point::new(5, 5));
 //! ```
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -135,7 +135,9 @@ impl Comparison {
 /// Counts each cell type in the layout and in the netlist, and checks the
 /// top cell's labels against the netlist's nets.
 ///
-/// Cell names are matched exactly first, then ignoring case. `library` must
+/// Cell names are matched exactly first, then ignoring case. A layout cell
+/// is matched to one netlist type at most, and a case-insensitive match is
+/// made only when exactly one layout cell fits. `library` must
 /// be the library `index` was built from.
 #[must_use]
 pub fn compare(library: &Library, index: &LayoutIndex, graph: &Connectivity) -> Comparison {
@@ -146,25 +148,33 @@ pub fn compare(library: &Library, index: &LayoutIndex, graph: &Connectivity) -> 
 
     let placed = index.placed_cells();
     let exact: HashMap<&str, u64> = placed.iter().map(|p| (p.name, p.copies)).collect();
-    let mut folded: HashMap<String, (&str, u64)> = HashMap::new();
-    for p in &placed {
+    // Layout cells a netlist type names exactly are taken first, so a
+    // case-insensitive match can never count the same copies twice.
+    let mut used: HashSet<&str> = netlist
+        .keys()
+        .copied()
+        .filter(|name| exact.contains_key(name))
+        .collect();
+    let mut folded: HashMap<String, Vec<(&str, u64)>> = HashMap::new();
+    for p in placed.iter().filter(|p| !used.contains(p.name)) {
         folded
             .entry(p.name.to_lowercase())
-            .or_insert((p.name, p.copies));
+            .or_default()
+            .push((p.name, p.copies));
     }
 
-    let mut used: HashSet<&str> = HashSet::new();
     let mut cells: Vec<CellCount> = netlist
         .iter()
         .map(|(&name, &in_netlist)| {
             let (layout_name, in_layout) = if let Some(&n) = exact.get(name) {
-                used.insert(name);
                 (None, n)
-            } else if let Some(&(other, n)) = folded.get(&name.to_lowercase()) {
-                used.insert(other);
-                (Some(other.to_owned()), n)
             } else {
-                (None, 0)
+                // Only a single unclaimed layout cell is a safe match: with
+                // two candidates (`Inv` and `INV` for `inv`) it is a guess.
+                match folded.get(&name.to_lowercase()).map(Vec::as_slice) {
+                    Some(&[(other, n)]) if used.insert(other) => (Some(other.to_owned()), n),
+                    _ => (None, 0),
+                }
             };
             CellCount {
                 name: name.to_owned(),
@@ -216,34 +226,56 @@ fn check_labels(library: &Library, top: &str, graph: &Connectivity) -> LabelChec
     check
 }
 
+/// Labels found by [`net_labels`].
+#[derive(Debug, Clone)]
+pub struct NetLabels<'a> {
+    /// The labels, in the order the design lists them.
+    pub hits: Vec<Hit<'a>>,
+    /// `false` if the search stopped at its limit and more labels exist.
+    pub complete: bool,
+}
+
 /// The layout labels that name `net` (by its name or any alias), in the
-/// order the design lists them.
+/// order the design lists them, stopping after `max` of them.
 ///
 /// With `top_only`, only labels placed directly in the top cell count. That
 /// is usually what you want: labels inside standard cells name the cell's
 /// own pins (`A`, `Y`), which would clash with nets of the same name.
+///
+/// The limit matters without `top_only`: a label inside a cell placed a
+/// billion times is a billion labels, so the search stops after `max` and
+/// says so in [`NetLabels::complete`].
 #[must_use]
 pub fn net_labels<'a>(
     index: &'a LayoutIndex,
     graph: &Connectivity,
     net: NetId,
     top_only: bool,
-) -> Vec<Hit<'a>> {
+    max: usize,
+) -> NetLabels<'a> {
     let n = graph.net(net);
     let names: HashSet<&str> = std::iter::once(&*n.name)
         .chain(n.aliases.iter().map(|a| &**a))
         .collect();
     let carries_name = |hit: &Hit<'_>| matches!(&hit.shape.geometry, Geometry::Label { text, .. } if names.contains(text.as_str()));
+    let mut hits = Vec::new();
+    let mut complete = true;
+    let mut keep = |hit: Hit<'a>| {
+        if hits.len() == max {
+            complete = false;
+            return ControlFlow::Break(());
+        }
+        hits.push(hit);
+        ControlFlow::Continue(())
+    };
     if top_only {
-        return index.top_labels().filter(carries_name).collect();
+        for hit in index.top_labels().filter(carries_name) {
+            if keep(hit).is_break() {
+                break;
+            }
+        }
+    } else {
+        index.find_labels(|text| names.contains(text), keep);
     }
-    let mut found = Vec::new();
-    index.find_labels(
-        |text| names.contains(text),
-        |hit| {
-            found.push(hit);
-            ControlFlow::Continue(())
-        },
-    );
-    found
+    NetLabels { hits, complete }
 }
