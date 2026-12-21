@@ -141,7 +141,7 @@ impl Comparison {
 pub fn compare(library: &Library, index: &LayoutIndex, graph: &Connectivity) -> Comparison {
     let mut netlist: BTreeMap<&str, u64> = BTreeMap::new();
     for leaf in graph.instances() {
-        *netlist.entry(leaf.master.as_str()).or_default() += 1;
+        *netlist.entry(&*leaf.master).or_default() += 1;
     }
 
     let placed = index.placed_cells();
@@ -230,8 +230,8 @@ pub fn net_labels<'a>(
     top_only: bool,
 ) -> Vec<Hit<'a>> {
     let n = graph.net(net);
-    let names: HashSet<&str> = std::iter::once(n.name.as_str())
-        .chain(n.aliases.iter().map(String::as_str))
+    let names: HashSet<&str> = std::iter::once(&*n.name)
+        .chain(n.aliases.iter().map(|a| &**a))
         .collect();
     let carries_name = |hit: &Hit<'_>| matches!(&hit.shape.geometry, Geometry::Label { text, .. } if names.contains(text.as_str()));
     if top_only {

@@ -264,7 +264,7 @@ impl Server {
                 .map(|p| PortInfo {
                     name: p.name.clone(),
                     direction: p.direction.as_str().to_owned(),
-                    net: g.net(p.net).name.clone(),
+                    net: g.net(p.net).name.to_string(),
                 })
                 .collect(),
             total_ports: g.ports().len(),
@@ -297,8 +297,13 @@ impl Server {
         let net = g.net(id);
         let info = |pin: &PinRef| pin_info(g, *pin);
         Ok(Json(NetDescription {
-            name: net.name.clone(),
-            aliases: net.aliases.iter().take(MAX_RESULTS).cloned().collect(),
+            name: net.name.to_string(),
+            aliases: net
+                .aliases
+                .iter()
+                .take(MAX_RESULTS)
+                .map(ToString::to_string)
+                .collect(),
             top_port: g
                 .ports()
                 .iter()
@@ -332,17 +337,17 @@ impl Server {
         let g = &self.design()?.graph;
         let leaf = g.instance(instance_id(g, &p.instance)?);
         Ok(Json(InstanceDescription {
-            instance: leaf.path.clone(),
-            cell: leaf.master.clone(),
+            instance: leaf.path.to_string(),
+            cell: leaf.master.to_string(),
             pins: leaf
                 .pins
                 .iter()
                 .map(|pin| {
                     let net = g.net(pin.net);
                     InstancePin {
-                        pin: pin.pin.clone(),
+                        pin: pin.pin.to_string(),
                         direction: pin.direction.as_str().to_owned(),
-                        net: net.name.clone(),
+                        net: net.name.to_string(),
                         net_pins: net.pins.len(),
                     }
                 })
@@ -380,7 +385,7 @@ impl Server {
                 .iter()
                 .take(cap(p.limit))
                 .map(|n| NetMatch {
-                    name: n.name.clone(),
+                    name: n.name.to_string(),
                     pins: n.pins.len(),
                 })
                 .collect(),
@@ -415,8 +420,8 @@ impl Server {
                 .iter()
                 .take(cap(p.limit))
                 .map(|l| InstanceMatch {
-                    instance: l.path.clone(),
-                    cell: l.master.clone(),
+                    instance: l.path.to_string(),
+                    cell: l.master.to_string(),
                 })
                 .collect(),
         }))
@@ -450,10 +455,10 @@ impl Server {
                     let net = g.net(hop.net);
                     let leaf = g.instance(hop.instance);
                     TraceHop {
-                        net: net.name.clone(),
+                        net: net.name.to_string(),
                         net_pins: net.pins.len(),
-                        instance: leaf.path.clone(),
-                        cell: leaf.master.clone(),
+                        instance: leaf.path.to_string(),
+                        cell: leaf.master.to_string(),
                     }
                 })
                 .collect(),
@@ -483,9 +488,9 @@ pub(crate) fn instance_id(g: &Connectivity, path: &str) -> Result<InstId, ErrorD
 fn pin_info(g: &Connectivity, pin: PinRef) -> PinInfo {
     let (leaf, pin) = g.pin(pin);
     PinInfo {
-        instance: leaf.path.clone(),
-        cell: leaf.master.clone(),
-        pin: pin.pin.clone(),
+        instance: leaf.path.to_string(),
+        cell: leaf.master.to_string(),
+        pin: pin.pin.to_string(),
         direction: pin.direction.as_str().to_owned(),
     }
 }

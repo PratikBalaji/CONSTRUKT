@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use construkt_netlist::{Direction, Instance, Module, Netlist, Pin};
 
@@ -272,8 +273,9 @@ impl<'a> Builder<'a> {
                     (a.matches('/').count(), a.len(), a).cmp(&(b.matches('/').count(), b.len(), b))
                 });
                 names.dedup();
+                let mut names: Vec<Arc<str>> = names.into_iter().map(Arc::from).collect();
                 for name in &names {
-                    net_names.entry(name.clone()).or_insert(NetId(id));
+                    net_names.entry(Arc::clone(name)).or_insert(NetId(id));
                 }
                 let name = names.remove(0);
                 Net {
@@ -284,6 +286,17 @@ impl<'a> Builder<'a> {
             })
             .collect();
 
+        // Cell and pin names repeat across hundreds of thousands of
+        // instances: keep one shared copy of each.
+        let mut shared: HashMap<String, Arc<str>> = HashMap::new();
+        let mut intern = |text: &str| -> Arc<str> {
+            if let Some(known) = shared.get(text) {
+                return Arc::clone(known);
+            }
+            let new: Arc<str> = Arc::from(text);
+            shared.insert(text.to_owned(), Arc::clone(&new));
+            new
+        };
         let mut instance_paths = HashMap::new();
         let instances: Vec<Leaf> = self
             .leaves
@@ -291,7 +304,8 @@ impl<'a> Builder<'a> {
             .zip(0..)
             .map(|((path, master, pins), id)| {
                 let id = InstId(id);
-                instance_paths.entry(path.clone()).or_insert(id);
+                let path: Arc<str> = Arc::from(path);
+                instance_paths.entry(Arc::clone(&path)).or_insert(id);
                 let pins = pins
                     .into_iter()
                     .zip(0..)
@@ -302,7 +316,7 @@ impl<'a> Builder<'a> {
                             pin: index,
                         });
                         PinNet {
-                            pin,
+                            pin: intern(&pin),
                             direction,
                             net,
                         }
@@ -310,7 +324,7 @@ impl<'a> Builder<'a> {
                     .collect();
                 Leaf {
                     path,
-                    master: master.to_owned(),
+                    master: intern(master),
                     pins,
                 }
             })

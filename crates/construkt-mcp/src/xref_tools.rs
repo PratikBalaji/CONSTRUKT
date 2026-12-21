@@ -157,7 +157,7 @@ impl Server {
         let units = layout.library.units;
         let net = g.net(id);
         Ok(Json(LocateNetResult {
-            net: net.name.clone(),
+            net: net.name.to_string(),
             pins: net.pins.len(),
             scope: scope.to_owned(),
             total: hits.len(),
