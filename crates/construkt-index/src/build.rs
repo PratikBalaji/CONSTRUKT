@@ -83,7 +83,7 @@ impl ChildKind {
     }
 
     /// Number of placements this element makes.
-    fn copies(&self) -> u64 {
+    pub(crate) fn copies(&self) -> u64 {
         match self {
             Self::Single(_) => 1,
             Self::Array { columns, rows, .. } => u64::from(*columns) * u64::from(*rows),
@@ -136,6 +136,8 @@ pub(crate) struct Builder<'a> {
     by_name: HashMap<&'a str, usize>,
     limits: BuildLimits,
     pub(crate) cells: Vec<Option<CellData>>,
+    /// Built cells, children before parents.
+    pub(crate) order: Vec<usize>,
     state: Vec<State>,
     stack: Vec<usize>,
 }
@@ -158,6 +160,7 @@ impl<'a> Builder<'a> {
             by_name,
             limits,
             cells: (0..n).map(|_| None).collect(),
+            order: Vec::new(),
             state: vec![State::New; n],
             stack: Vec::new(),
         }
@@ -246,6 +249,7 @@ impl<'a> Builder<'a> {
         self.cells[cell] = Some(data);
         self.stack.pop();
         self.state[cell] = State::Done;
+        self.order.push(cell);
         Ok(())
     }
 

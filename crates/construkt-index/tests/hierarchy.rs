@@ -336,3 +336,23 @@ fn a_cell_used_many_times_is_stored_once() {
         started.elapsed()
     );
 }
+
+#[test]
+fn counts_copies_of_each_cell() {
+    let library = design(3);
+    let index = LayoutIndex::build(&library, "TOP").unwrap();
+    let everything = Rect::new(Point::new(-1 << 40, -1 << 40), Point::new(1 << 40, 1 << 40));
+    let mut seen = std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    for hit in index.query(everything, None) {
+        seen.entry(hit.cell.to_owned())
+            .or_default()
+            .insert(index.instance_path(&hit.placement));
+    }
+    for placed in index.placed_cells() {
+        if let Some(paths) = seen.get(placed.name) {
+            assert_eq!(placed.copies, paths.len() as u64, "{}", placed.name);
+        }
+    }
+    assert_eq!(index.placed_cells()[0].name, "TOP");
+    assert_eq!(index.placed_cells()[0].copies, 1);
+}

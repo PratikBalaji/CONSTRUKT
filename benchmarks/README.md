@@ -134,6 +134,19 @@ Speed on the 8.1 M-shape design, saved as OASIS by KLayout:
 
 The hierarchical file performs like the GDSII version in benchmark 2. The flat one has 8.1 million shapes in a single cell, so there is no hierarchy to save memory with.
 
+## 8. Layout against netlist
+
+The real layout of Caravel's `user_proj_example` (53 MB of GDSII, from the same pinned commit as the netlist in benchmark 4) checked against its gate-level netlist with `construkt compare`. [`xref/check.py`](xref/check.py) computes the same numbers independently: **gdstk** counts the layout's copies of each cell, and **SpyDrNet** counts the netlist's instances and lists its nets.
+
+| Check | CONSTRUKT | gdstk + SpyDrNet |
+| --- | --- | --- |
+| Cell types in the netlist | 57 | 57 |
+| Cell types with the same count in the layout | **57** | 57 |
+| Labels in the layout's top cell | 578 | 578 |
+| Labels that name a netlist net | **578** | 578 |
+
+The whole comparison, including reading both files, takes 2.7 s (SpyDrNet alone takes over a minute to read the netlist). To check that disagreements are caught, we deleted one `nand2_1` instance from the netlist. CONSTRUKT reported 56 of 57 types and listed `sky130_fd_sc_hd__nand2_1` (netlist 7, layout 8) first. SpyDrNet represents each Verilog `assign` as a made-up cell type; the script leaves those out, since they are wires.
+
 ## Reproducing
 
 ```sh
@@ -144,4 +157,4 @@ export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/li
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.
 
-SKY130 cell layouts are © SkyWater Technology Foundry and Google, used under the Apache-2.0 license. The Caravel user project netlist is © Efabless Corporation, Apache-2.0. Both are downloaded at pinned revisions and not stored in this repository.
+SKY130 cell layouts are © SkyWater Technology Foundry and Google, used under the Apache-2.0 license. The Caravel user project netlist and layout are © Efabless Corporation, Apache-2.0. Both are downloaded at pinned revisions and not stored in this repository.

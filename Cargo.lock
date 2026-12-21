@@ -343,6 +343,7 @@ dependencies = [
  "construkt-netlist",
  "construkt-oasis",
  "construkt-text",
+ "construkt-xref",
  "serde_json",
  "tokio",
 ]
@@ -398,6 +399,7 @@ dependencies = [
  "construkt-netlist",
  "construkt-oasis",
  "construkt-text",
+ "construkt-xref",
  "rmcp",
  "serde",
  "serde_json",
@@ -429,6 +431,17 @@ dependencies = [
  "fastembed",
  "ort",
  "serde_json",
+]
+
+[[package]]
+name = "construkt-xref"
+version = "0.0.1"
+dependencies = [
+ "construkt-core",
+ "construkt-gds",
+ "construkt-graph",
+ "construkt-index",
+ "construkt-netlist",
 ]
 
 [[package]]

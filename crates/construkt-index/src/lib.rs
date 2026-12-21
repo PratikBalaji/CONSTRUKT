@@ -246,11 +246,25 @@ pub struct Hit<'a> {
     pub placement: PlacementId,
 }
 
+/// One cell of the design and how often it is used. See
+/// [`LayoutIndex::placed_cells`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedCell<'a> {
+    /// The cell's name.
+    pub name: &'a str,
+    /// Copies in the whole design, counting every level of nesting.
+    pub copies: u64,
+    /// `true` if the cell places no other cells (a standard cell, usually).
+    pub is_leaf: bool,
+}
+
 /// A spatial index over a cell hierarchy.
 #[derive(Debug)]
 pub struct LayoutIndex {
     /// Per library cell; `None` for cells the top cell does not use.
     cells: Vec<Option<CellData>>,
+    /// Built cells, children before parents.
+    order: Vec<usize>,
     root: usize,
     max_coordinate: i64,
     units: Units,
@@ -299,6 +313,7 @@ impl LayoutIndex {
         builder.visit(root, 0)?;
         let index = Self {
             cells: builder.cells,
+            order: builder.order,
             root,
             max_coordinate: limits.max_coordinate,
             units: library.units,
@@ -458,6 +473,24 @@ impl LayoutIndex {
             id: &id,
         };
         let _ = self.labels_below(&at, &matches, &relevant, &mut found);
+    }
+
+    /// The labels placed directly in the top cell (not inside the cells it
+    /// places), in file order. Top-cell labels usually name the chip's pins.
+    pub fn top_labels(&self) -> impl Iterator<Item = Hit<'_>> + '_ {
+        let data = self.cell(self.root);
+        let id = PlacementId::root(self.root);
+        data.shapes.iter().filter_map(move |(index, element)| {
+            if !matches!(element, Element::Text(_)) {
+                return None;
+            }
+            let shape = place_shape(element, &Affine::IDENTITY, *index, self.max_coordinate)?;
+            Some(Hit {
+                shape,
+                cell: &data.name,
+                placement: id.clone(),
+            })
+        })
     }
 
     /// Does `cell` or anything it places hold a matching label? Memoized.
@@ -620,6 +653,28 @@ impl LayoutIndex {
     #[must_use]
     pub fn label_count(&self) -> u64 {
         self.cell(self.root).labels
+    }
+
+    /// Every cell the design uses, with how many copies of it the whole
+    /// design contains (the top cell counts once), parents before children.
+    #[must_use]
+    pub fn placed_cells(&self) -> Vec<PlacedCell<'_>> {
+        let mut copies = vec![0_u64; self.cells.len()];
+        copies[self.root] = 1;
+        let mut out = Vec::with_capacity(self.order.len());
+        for &cell in self.order.iter().rev() {
+            let data = self.cell(cell);
+            for child in &data.children {
+                let more = copies[cell].saturating_mul(child.kind.copies());
+                copies[child.cell] = copies[child.cell].saturating_add(more);
+            }
+            out.push(PlacedCell {
+                name: &data.name,
+                copies: copies[cell],
+                is_leaf: data.children.is_empty(),
+            });
+        }
+        out
     }
 
     /// Number of distinct cells the top cell uses, itself included.

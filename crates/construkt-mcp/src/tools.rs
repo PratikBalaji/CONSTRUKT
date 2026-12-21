@@ -39,7 +39,9 @@ similar_instances) and names you only half remember (fuzzy_find); their \
 scores run from 0 to 1 and come with a per-aspect breakdown, but treat them \
 as leads to confirm with the exact tools. If search_by_meaning is \
 offered, it finds cells, modules and document passages from a plain-language \
-description. \
+description. With both a layout and a netlist loaded, \
+compare_layout_netlist checks that they describe the same design and \
+locate_net finds where a net is labeled in the layout. \
 Cite paths, net names and coordinates in answers so engineers can verify \
 them.";
 
@@ -250,7 +252,10 @@ impl Server {
             design,
             #[cfg(feature = "text-model")]
             meaning: None,
-            tool_router: Self::layout_router() + Self::netlist_router() + Self::similarity_router(),
+            tool_router: Self::layout_router()
+                + Self::netlist_router()
+                + Self::similarity_router()
+                + Self::xref_router(),
         }
     }
 
@@ -594,7 +599,7 @@ fn to_db(value: f64, units: Units) -> i64 {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn to_user(value: i64, units: Units) -> f64 {
+pub(crate) fn to_user(value: i64, units: Units) -> f64 {
     // Round to the database grid so JSON shows 1.38, not 1.3800000000000001.
     let step = units.user_units_per_db_unit;
     let decimals = if step > 0.0 && step < 1.0 {
@@ -615,7 +620,7 @@ fn to_user_rect(r: &Rect, units: Units) -> [f64; 4] {
     ]
 }
 
-fn shape_hit(layout: &Layout, hit: &Hit<'_>, units: Units) -> ShapeHit {
+pub(crate) fn shape_hit(layout: &Layout, hit: &Hit<'_>, units: Units) -> ShapeHit {
     let (kind, width, text) = match &hit.shape.geometry {
         Geometry::Polygon(_) => ("polygon", None, None),
         Geometry::Wire { width, .. } => ("wire", Some(to_user(*width, units)), None),
