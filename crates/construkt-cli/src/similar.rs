@@ -103,8 +103,8 @@ fn read(files: &[PathBuf]) -> Result<Inputs, String> {
     let layouts = layouts
         .into_iter()
         .map(|path| {
-            let library =
-                construkt_gds::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let library = construkt_oasis::read_layout_file(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             let name = path.file_stem().map_or_else(
                 || path.display().to_string(),
                 |s| s.to_string_lossy().into(),
@@ -137,7 +137,7 @@ fn connect(design: &Netlist, s: &Settings) -> Result<Connectivity, String> {
 
 fn cells(inputs: &Inputs, name: &str, limit: usize) -> Result<String, String> {
     if inputs.layouts.is_empty() {
-        return Err("--cell needs GDSII layout files".to_owned());
+        return Err("--cell needs layout files (GDSII or OASIS)".to_owned());
     }
     // Every cell of every layout, labeled "layout:cell" when there are
     // several. The query is the first cell with that name; only that one

@@ -22,7 +22,10 @@ def main():
     ap.add_argument("--queries", type=int, default=5000)
     args = ap.parse_args()
 
-    lib = gdstk.read_gds(args.design)
+    if args.design.endswith(".oas"):
+        lib = gdstk.read_oas(args.design)
+    else:
+        lib = gdstk.read_gds(args.design)
     (top,) = lib.top_level()
     (x0, y0), (x1, y1) = top.bounding_box()
     x0, y0, x1, y1 = (int(round(v * 1000)) for v in (x0, y0, x1, y1))

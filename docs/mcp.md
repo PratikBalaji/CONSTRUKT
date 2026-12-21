@@ -33,7 +33,7 @@ claude mcp add construkt -- construkt mcp /absolute/path/to/chip.gds
 }
 ```
 
-You can list several files. Each layout is available to the agent under its file name without the extension (`chip.gds` becomes `chip`). If a layout has more than one top cell, add `"--top", "CELL_NAME"`.
+Layouts can be GDSII (`.gds`) or OASIS (`.oas`); CONSTRUKT tells them apart by their first bytes. You can list several files. Each layout is available to the agent under its file name without the extension (`chip.gds` becomes `chip`). If a layout has more than one top cell, add `"--top", "CELL_NAME"`.
 
 To add the wiring, list the netlist files too: gate-level Verilog (`.v`) and, optionally, the cell library as SPICE or CDL (`.sp`, `.spice`, `.cdl`) so the agent knows which pins are outputs. All netlist files together form one design:
 

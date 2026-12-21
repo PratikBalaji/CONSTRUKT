@@ -25,6 +25,16 @@ echo "== Accuracy (10,000 queries, seed 7)"
 echo "== Speed"
 "$PY" speed.py "$WORK/sky130_scale.gds" "$REPO"
 
+echo "== OASIS: the same designs saved by gdstk and KLayout"
+"$PY" to_oasis.py "$WORK/sky130_rows.gds" "$WORK"
+"$PY" to_oasis.py "$WORK/sky130_scale.gds" "$WORK" --flat
+for v in gdstk klayout klayout_plain; do
+  echo "accuracy, $v:"; "$PY" accuracy.py "$WORK/sky130_rows_$v.oas" "$REPO"
+done
+for v in klayout klayout_flat; do
+  echo "speed, $v:"; "$PY" speed.py "$WORK/sky130_scale_$v.oas" "$REPO"
+done
+
 echo "== Netlist readers on every SKY130 cell (SPICE, CDL, Verilog)"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-netlist --example parse
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-graph --example dump_pins

@@ -16,4 +16,5 @@ construkt-gds = { version = "0.0.1", path = "../construkt-gds" }
 rstar = "0.14"
 
 [dev-dependencies]
+construkt-oasis = { path = "../construkt-oasis" }
 serde_json = "1"

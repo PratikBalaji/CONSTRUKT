@@ -28,9 +28,9 @@ Steps 1 to 5 happen once, when you load a design (and again when it changes). St
 
 **Why it matters:** Converting a design to an image is like photocopying a blueprint: you can still see it, but you can no longer measure it precisely. Reading the original keeps every coordinate exact, so later answers can be exact too.
 
-**In the code:** `construkt-gds` (layout files) and `construkt-netlist` (wiring lists in Verilog or SPICE).
+**In the code:** `construkt-gds` and `construkt-oasis` (layout files) and `construkt-netlist` (wiring lists in Verilog or SPICE).
 
-**Status: working** for GDSII layouts and for Verilog and SPICE netlists (more on netlists in step 4). Try the layout reader on any `.gds` file:
+**Status: working** for GDSII and OASIS layouts and for Verilog and SPICE netlists (more on netlists in step 4). Try the layout reader on any `.gds` or `.oas` file:
 
 ```sh
 cargo run -p construkt-cli -- info path/to/chip.gds
@@ -42,6 +42,15 @@ It prints the library name, the size of one unit, how many blocks (cells) there 
 - converts GDSII's unusual 1970s-era number format into normal numbers without losing a single digit,
 - skips the bits that don't affect the design's shape (timestamps, fonts, comments), and
 - refuses broken files with a clear message saying *where* in the file the problem is, instead of guessing.
+
+**OASIS files** hold the same kind of design as GDSII but squeeze it much smaller, often 10 times or more. They do that with a few tricks, and CONSTRUKT undoes each one:
+
+- *Shorthand for repeats.* Instead of writing the same via a thousand times, the file says "this via, repeated in a 10 by 100 grid". CONSTRUKT keeps a grid of placed cells as one entry, and writes out repeated shapes one by one.
+- *"Same as before".* A shape can leave out its layer or width when it matches the previous shape. CONSTRUKT remembers the last value of each field, the way the format intends.
+- *Name tables.* Cell names can be written once in a table and then referred to by number, even before the table appears. CONSTRUKT matches the numbers to names at the end.
+- *Compressed blocks.* Parts of the file can be zipped. CONSTRUKT unzips them as it reads, with a cap on how big they may grow (see `SECURITY.md`).
+
+You don't have to say which format a file is in: every command looks at the first few bytes and picks the right reader.
 
 It can also *write* GDSII. We mainly use that for testing: we write a design, read it back, and check that nothing changed. We also test against a file made by a completely separate tool ([gdstk](https://github.com/heitzmann/gdstk)) so that we know CONSTRUKT agrees with the rest of the world, not just with itself.
 

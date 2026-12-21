@@ -38,7 +38,7 @@
 
 **Netlist:** A list of all the components in a circuit and the nets that connect them. It describes the wiring, not the physical shapes.
 
-**OASIS:** A newer, more compact layout format designed as a successor to GDSII for very large designs.
+**OASIS:** A newer, more compact layout format designed as a successor to GDSII for very large designs. It saves space by writing repeated shapes once with a repeat pattern, leaving out values that match the previous shape, and optionally compressing parts of the file.
 
 **Pin:** A connection point on a cell, such as the input `A` or output `Y` of an inverter.
 
