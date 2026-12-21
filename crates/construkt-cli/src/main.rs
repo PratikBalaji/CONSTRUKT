@@ -1,5 +1,6 @@
 //! The `construkt` command line tool.
 
+mod compare;
 mod netlist;
 mod similar;
 
@@ -120,6 +121,13 @@ enum Command {
         #[command(flatten)]
         text: TextModelArgs,
     },
+    /// Check a layout against its netlist: count every cell type on both
+    /// sides and see which top-level labels name nets. With --net, show
+    /// where that net's labels sit in the layout.
+    ///
+    /// Give one layout (GDSII or OASIS) and the netlist files (Verilog,
+    /// SPICE, CDL).
+    Compare(compare::Settings),
     /// Run an MCP server so AI agents can query these designs.
     ///
     /// Give layouts (GDSII, OASIS) and/or netlists (Verilog, SPICE). The agent can
@@ -264,6 +272,7 @@ fn run(cli: Cli) -> Result<String, String> {
             };
             similar::answer(&files, &question, &settings)
         }
+        Command::Compare(settings) => compare::answer(&settings),
         Command::Mcp {
             files,
             top,

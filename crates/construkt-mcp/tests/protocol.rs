@@ -82,6 +82,7 @@ async fn advertises_read_only_tools() {
     assert_eq!(
         names,
         [
+            "compare_layout_netlist",
             "describe_cell",
             "describe_instance",
             "describe_net",
@@ -91,6 +92,7 @@ async fn advertises_read_only_tools() {
             "fuzzy_find",
             "list_cells",
             "list_layouts",
+            "locate_net",
             "netlist_summary",
             "query_region",
             "similar_cells",
@@ -281,6 +283,96 @@ async fn serves_oasis_layouts() {
     .unwrap();
     assert_eq!(hits["total"], 1);
     assert_eq!(hits["shapes"][0]["bbox"], json!([0.0, 0.0, 1.0, 0.5]));
+    client.cancel().await.unwrap();
+}
+
+/// A layout of the counter fixture: its four cells as squares, and pin
+/// labels on the top cell, one of which ("VDD") is not a net.
+fn counter_layout() -> PathBuf {
+    use construkt_core::{Layer, Point};
+    use construkt_gds::{Boundary, Cell, Element, Library, Reference, Text, Transform, Units};
+    let layer = Layer {
+        layer: 68,
+        datatype: 20,
+    };
+    let label = Layer {
+        layer: 68,
+        datatype: 5,
+    };
+    let mut library = Library::new("counter", Units::default());
+    let mut top = Cell::new("counter");
+    for (i, cell) in ["dfrtp_1", "dfrtp_1", "inv_1", "xor2_1"].iter().enumerate() {
+        top.elements.push(Element::Ref(Reference {
+            cell: format!("sky130_fd_sc_hd__{cell}"),
+            origin: Point::new(i64::try_from(i).unwrap() * 1000, 0),
+            transform: Transform::IDENTITY,
+        }));
+    }
+    for (i, text) in ["clk", "rst_n", "q[0]", "q[1]", "VDD"].iter().enumerate() {
+        top.elements.push(Element::Text(Text {
+            layer: label,
+            position: Point::new(i64::try_from(i).unwrap() * 100, -50),
+            text: (*text).to_owned(),
+            transform: Transform::IDENTITY,
+        }));
+    }
+    for cell in ["dfrtp_1", "inv_1", "xor2_1"] {
+        let mut c = Cell::new(format!("sky130_fd_sc_hd__{cell}"));
+        c.elements.push(Element::Boundary(Boundary {
+            layer,
+            points: vec![
+                Point::new(0, 0),
+                Point::new(500, 0),
+                Point::new(500, 500),
+                Point::new(0, 500),
+            ],
+        }));
+        library.cells.push(c);
+    }
+    library.cells.push(top);
+    let path = std::env::temp_dir().join(format!("construkt_counter_{}.gds", std::process::id()));
+    construkt_gds::write_file(&library, &path).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn compares_layout_with_netlist() {
+    let layout = counter_layout();
+    let mut files = vec![layout.clone()];
+    files.extend(netlist_fixtures());
+    let server = construkt_mcp::load(&files, &construkt_mcp::Options::default()).unwrap();
+    std::fs::remove_file(&layout).unwrap();
+    let client = serve(server).await;
+    let name = layout.file_stem().unwrap().to_string_lossy().into_owned();
+
+    let report = call(&client, "compare_layout_netlist", json!({"layout": name}))
+        .await
+        .unwrap();
+    assert_eq!(report["netlist_cell_types"], 3);
+    assert_eq!(report["agreeing"], 3);
+    assert_eq!(report["top_labels"], 5);
+    assert_eq!(report["labels_naming_nets"], 4);
+    assert_eq!(report["unmatched_label_examples"], json!(["VDD"]));
+
+    let found = call(
+        &client,
+        "locate_net",
+        json!({"layout": name, "net": "q[1]"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["scope"], "top cell");
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["labels"][0]["bbox"], json!([0.3, -0.05, 0.3, -0.05]));
+
+    let err = call(
+        &client,
+        "locate_net",
+        json!({"layout": name, "net": "nope"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("no net named"), "{err}");
     client.cancel().await.unwrap();
 }
 

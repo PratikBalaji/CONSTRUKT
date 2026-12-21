@@ -92,7 +92,7 @@ In the benchmark, a test chip with 808 million shapes loads in about 20 millisec
 
 ## Step 4: Build the wiring diagram (connectivity graph)
 
-**What it does:** Records which parts are connected to which, using the netlist. Each component is a dot, and each wire (*net*) links the dots it touches. Later we will also link each wire to the actual shapes that carry it in the layout.
+**What it does:** Records which parts are connected to which, using the netlist. Each component is a dot, and each wire (*net*) links the dots it touches. It also lines the netlist up with the layout (see *Linking the layout and the netlist* below).
 
 **Why it matters:** Many important questions are about relationships, not location: "If this signal is slow, what does it affect?" Following the wiring diagram answers that by tracing real connections, the way you'd trace a route on a subway map.
 
@@ -125,7 +125,26 @@ How it gets there:
 
 Anything the reader can't use, such as simulation-only code in a Verilog file, is skipped and reported as a note instead of silently ignored.
 
-**Known limits (for now):** wires are not yet linked to their shapes in the layout (that's roadmap item 4). Verilog `generate` blocks and parameterized bus widths aren't expanded, and SPICE names must match in letter case.
+### Linking the layout and the netlist
+
+The layout and the netlist describe the same chip from two sides: one says where every shape is, the other says what connects to what. A layout file doesn't record the netlist's names for each placed cell, so CONSTRUKT links the two through the names they do share.
+
+- **Cell types.** If the netlist uses `sky130_fd_sc_hd__nand2_1` 7 times, the layout should hold 7 copies of the cell with that name. CONSTRUKT counts both sides for every cell type, through every level of blocks and arrays. This is the first, quick step of the check chip teams call *LVS* (layout versus schematic).
+- **Pins.** Text labels on the chip's top block usually name its pins, and pins are wires. CONSTRUKT checks which labels name a netlist wire, and can show where a wire's label sits on the chip.
+
+```sh
+construkt compare chip.gds chip.v                 # do the two sides agree?
+construkt compare chip.gds chip.v --net wb_clk_i  # where is this wire labeled?
+```
+
+```text
+Cell types: 57 of 57 used by the netlist have the same count in the layout
+Top-cell labels: 578 of 578 name a netlist net
+```
+
+That's the real Caravel example project. When a count is off, the report lists that cell type first, with both numbers.
+
+**Known limits (for now):** wires are linked to the layout through their labels, not yet to every metal shape they run through. Following a wire's metal from layer to layer needs a description of which layers connect through which vias, which differs per manufacturing process. Verilog `generate` blocks and parameterized bus widths aren't expanded, and SPICE names must match in letter case.
 
 ## Step 5: Build the catalog (embeddings)
 
@@ -194,7 +213,7 @@ What goes into a fingerprint:
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are fifteen questions it can ask today: five about the layout, six about the wiring and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are seventeen questions it can ask today: five about the layout, six about the wiring, two that line the layout up with the wiring, and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 

@@ -74,6 +74,8 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `find_nets` | `pattern`, optional `limit` | Nets whose name or alias contains the text |
 | `find_instances` | `pattern`, optional `limit` | Instances whose path or cell type contains the text |
 | `trace_connection` | `from`, `to`, optional `max_fanout` (default 50) | The shortest chain of nets and cells linking two instances, skipping nets busier than `max_fanout` |
+| `compare_layout_netlist` | `layout`, optional `limit` | For every cell type, instances in the netlist vs. copies in the layout (disagreements first), and how many top-cell labels name nets |
+| `locate_net` | `layout`, `net`, optional `limit` | Where a net's labels sit in the layout, with positions and instance paths |
 | `similar_cells` | `layout`, `cell`, optional `limit` | Layout cells with the most similar layer mix, shape count and pin labels, each with a score from 0 to 1 and a score per aspect |
 | `similar_modules` | `module`, optional `limit` | Netlist modules built from the same kinds of parts, wired the same way |
 | `similar_instances` | `instance`, optional `limit`, `max_fanout` | Instances of the same kind of cell with the same kinds of neighbors |

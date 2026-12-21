@@ -57,6 +57,14 @@ for f in user_project_wrapper.v user_proj_example.v; do
 done
 (cd netlist && "$PY" accuracy.py "$REPO" user_project_wrapper "$GL/user_project_wrapper.v" "$GL/user_proj_example.v")
 
+echo "== Layout vs netlist (Caravel user_proj_example) vs gdstk + SpyDrNet"
+GDS="$WORK/caravel_gds"
+mkdir -p "$GDS"
+[ -f "$GDS/user_proj_example.gds" ] || curl -sfL -o "$GDS/user_proj_example.gds" \
+  "https://raw.githubusercontent.com/efabless/caravel_user_project/$CARAVEL_REV/gds/user_proj_example.gds"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-cli
+"$PY" xref/check.py "$REPO" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v"
+
 echo "== Look-alike search: does each cell find its other drive strengths?"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
 FAM="$REPO/target/release/examples/families"
