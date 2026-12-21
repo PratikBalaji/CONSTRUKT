@@ -96,9 +96,25 @@ Instance search scans every instance: asking which flip-flops in the 487,167-ins
 - Sizes of the same gate often score exactly alike, so ties are common. The benchmark sorts cells by name first so that ties break the same way on every run.
 - Matching is a straight comparison against every candidate. That is exact and fast for libraries and modules (thousands of items) but would need an index for millions.
 
+## 6. Search by meaning with a local text model
+
+This one is optional, like the feature it tests. It needs CONSTRUKT built with `--features text-model`, an ONNX Runtime library and a model folder (see [Search by meaning](../docs/text-model.md)). We used `all-MiniLM-L6-v2` and ONNX Runtime 1.32.
+
+Every cell family in SKY130 comes with a one-line description written by the library's authors, such as "2-input NAND." or "Delay flop, inverted reset, inverted clock, complementary outputs." [`describe_eval.rs`](../crates/construkt-text/examples/describe_eval.rs) uses each description as a question. The candidates are all 437 cells, each described by CONSTRUKT from its CDL netlist (its name split into words, its pins and its transistors). A hit means a cell of the right family comes back. CONSTRUKT never sees the library's descriptions except as questions.
+
+| Method | Questions | Right family first | Right family in top 5 |
+| --- | --- | --- | --- |
+| Text model (`all-MiniLM-L6-v2`) | 163 | **11.7%** | **25.2%** |
+| Fuzzy names (built in, no model) | 163 | 7.4% | 16.0% |
+| Random guess | 163 | 0.6% | about 3% |
+
+**Honest reading:** the text model is clearly better than name matching, but modest on this test. SKY130 names are abbreviations (`a21boi`, `dlxbn`) that a general text model has never seen. A typical miss is "2-input AND into first input of 4-input OR," which finds `or4b` (a 4-input OR with one inverted input) instead of `a2111o`. The model does best on ordinary prose. When you already have an example cell, the structural fingerprints in benchmark 5 are the better tool. The whole run, including loading the model and embedding all 437 descriptions, takes about 3 seconds on 4 CPU cores.
+
 ## Reproducing
 
 ```sh
+# optional: also run benchmark 6
+export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/libonnxruntime.so
 ./benchmarks/run.sh            # layout accuracy + speed, netlist accuracy, look-alike search (needs Rust, Python 3, git)
 ```
 

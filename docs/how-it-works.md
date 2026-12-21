@@ -151,7 +151,9 @@ What goes into a fingerprint:
 
 **How good is it?** On the SKY130 cell library, a cell's closest match is the same logic gate in another size about half the time from the layout or SPICE, and 86% of the time from CDL netlists. It's in the top five 85 to 94% of the time. Guessing at random would be right less than 1% of the time. See [benchmark 5](../benchmarks/README.md#5-look-alike-search-with-design-fingerprints).
 
-**Known limits (for now):** the fingerprints can't tell mirror-image gates apart (AND-OR versus OR-AND), because they are built from the same parts. Searching compares against every item one by one, which is fine for thousands of cells but not millions. An optional AI text model for searching by meaning (and for documentation) is planned as an opt-in extra. It will run on your computer, with a model file you provide.
+**Optional: search by meaning.** If you install CONSTRUKT with its optional text model, you can also search by description: `--meaning "flip-flop with asynchronous reset"`. This works on your own documents (specs, notes) too. The model is a small AI that turns sentences into fingerprints so that similar meanings land close together. It runs entirely on your computer with files you download once, and it never writes text. It is off unless you switch it on. See [Search by meaning](text-model.md).
+
+**Known limits (for now):** the fingerprints can't tell mirror-image gates apart (AND-OR versus OR-AND), because they are built from the same parts. Searching compares against every item one by one, which is fine for thousands of cells but not millions. The text model knows ordinary language well but not cell abbreviations like `a21oi`, so it helps most with documents.
 
 ---
 
@@ -181,7 +183,7 @@ What goes into a fingerprint:
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are fifteen questions it can ask today: five about the layout, six about the wiring and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)).
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are fifteen questions it can ask today: five about the layout, six about the wiring and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -214,4 +216,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram) and the built-in part of 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. Next up are the optional AI text model for the catalog and reading OASIS layouts. See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram) and the built-in part of 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is reading OASIS layouts. See the [roadmap in the main README](../README.md#roadmap).

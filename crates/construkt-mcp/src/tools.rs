@@ -32,7 +32,9 @@ how two cells are linked; instance paths there look like u_core/_123_. \
 Similarity tools find look-alikes (similar_cells, similar_modules, \
 similar_instances) and names you only half remember (fuzzy_find); their \
 scores run from 0 to 1 and come with a per-aspect breakdown, but treat them \
-as leads to confirm with the exact tools. \
+as leads to confirm with the exact tools. If search_by_meaning is \
+offered, it finds cells, modules and document passages from a plain-language \
+description. \
 Cite paths, net names and coordinates in answers so engineers can verify \
 them.";
 
@@ -42,6 +44,8 @@ them.";
 pub struct Server {
     pub(crate) layouts: Arc<BTreeMap<String, Layout>>,
     pub(crate) design: Option<Arc<Design>>,
+    #[cfg(feature = "text-model")]
+    pub(crate) meaning: Option<Arc<crate::meaning_tools::Meaning>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -236,8 +240,18 @@ impl Server {
         Self {
             layouts,
             design,
+            #[cfg(feature = "text-model")]
+            meaning: None,
             tool_router: Self::layout_router() + Self::netlist_router() + Self::similarity_router(),
         }
+    }
+
+    /// Adds the text model and its `search_by_meaning` tool.
+    #[cfg(feature = "text-model")]
+    pub(crate) fn with_meaning(mut self, meaning: crate::meaning_tools::Meaning) -> Self {
+        self.meaning = Some(Arc::new(meaning));
+        self.tool_router += Self::meaning_router();
+        self
     }
 }
 

@@ -35,7 +35,16 @@
 //! | `similar_modules` | Netlist modules or subcircuits built like a given one |
 //! | `similar_instances` | Cells in the netlist that sit in similar surroundings |
 //! | `fuzzy_find` | Cells, modules, nets and instances whose names resemble some text |
+//!
+//! With the optional `text-model` feature and a local model folder
+//! ([`Options::text_model`]), one more tool is offered:
+//!
+//! | Tool | What it answers |
+//! | --- | --- |
+//! | `search_by_meaning` | Cells, modules and document passages that match a plain-language description |
 
+#[cfg(feature = "text-model")]
+mod meaning_tools;
 mod netlist_tools;
 mod similarity_tools;
 mod tools;
@@ -82,6 +91,19 @@ pub struct Options {
     pub layout_top: Option<String>,
     /// Top module of the netlist design. Default: its only top module.
     pub netlist_top: Option<String>,
+    /// A local text model for `search_by_meaning`. Needs the `text-model`
+    /// feature. Documents (`.md`, `.txt`, `.rst`) can only be served with
+    /// a text model.
+    pub text_model: Option<TextModelPaths>,
+}
+
+/// Where to find a local text model.
+#[derive(Debug, Clone)]
+pub struct TextModelPaths {
+    /// Folder with `model.onnx`, `tokenizer.json` and the other model files.
+    pub model_dir: PathBuf,
+    /// The ONNX Runtime shared library (`libonnxruntime.so` and so on).
+    pub onnxruntime: PathBuf,
 }
 
 /// Why the server could not start.
@@ -101,6 +123,8 @@ pub enum StartError {
     Netlist(String),
     /// Two files would get the same name.
     DuplicateName(String),
+    /// The text model could not be loaded or run, or is not available.
+    TextModel(String),
     /// The MCP transport failed.
     Transport(String),
 }
@@ -115,6 +139,7 @@ impl std::fmt::Display for StartError {
                 f,
                 "two layout files are both named {name:?}; rename one of them"
             ),
+            Self::TextModel(message) => write!(f, "text model: {message}"),
             Self::Transport(message) => write!(f, "MCP transport error: {message}"),
         }
     }
@@ -122,31 +147,86 @@ impl std::fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// Loads `paths`: GDSII layouts are indexed one by one, and netlist files
+/// Loads `paths`: GDSII layouts are indexed one by one, netlist files
 /// (recognized by extension, see [`Format::from_path`]) are joined into one
-/// design.
+/// design, and documents (`.md`, `.txt`, `.rst`) are read for the text
+/// model.
 ///
 /// # Errors
 ///
 /// Fails if no paths are given, if a file cannot be read, indexed or
 /// connected, if a top cell or module is ambiguous and not chosen in
-/// `options`, or if two layouts share a name.
+/// `options`, if two layouts share a name, or if documents or a text model
+/// are given but the text model is unavailable or cannot load.
 pub fn load(paths: &[PathBuf], options: &Options) -> Result<Server, StartError> {
     if paths.is_empty() {
         return Err(StartError::NoFiles);
     }
-    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) =
-        paths.iter().partition(|p| Format::from_path(p).is_some());
+    let (documents, paths): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        paths.iter().partition(|p| is_document(p));
+    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) = paths
+        .into_iter()
+        .partition(|p| Format::from_path(p).is_some());
+    if !documents.is_empty() && options.text_model.is_none() {
+        return Err(StartError::TextModel(format!(
+            "{} is a document; documents are searched with a text model (--text-model)",
+            documents[0].display()
+        )));
+    }
     let layouts = load_layouts(&layouts, options.layout_top.as_deref())?;
-    let design = if netlists.is_empty() {
-        None
+    let (design, modules) = if netlists.is_empty() {
+        (None, Vec::new())
     } else {
-        Some(Arc::new(load_design(
-            &netlists,
-            options.netlist_top.as_deref(),
-        )?))
+        let (design, modules) = load_design(&netlists, options.netlist_top.as_deref())?;
+        (Some(Arc::new(design)), modules)
     };
-    Ok(Server::new(Arc::new(layouts), design))
+    let server = Server::new(Arc::new(layouts), design);
+    match &options.text_model {
+        None => Ok(server),
+        Some(paths) => with_text_model(server, paths, &modules, &documents),
+    }
+}
+
+#[cfg(feature = "text-model")]
+fn with_text_model(
+    server: Server,
+    paths: &TextModelPaths,
+    modules: &[construkt_netlist::Module],
+    documents: &[&PathBuf],
+) -> Result<Server, StartError> {
+    let fail = |e: construkt_text::Error| StartError::TextModel(e.to_string());
+    let model =
+        construkt_text::TextModel::load(&paths.model_dir, &paths.onnxruntime).map_err(fail)?;
+    let mut passages = Vec::new();
+    for path in documents {
+        passages.extend(construkt_text::docs::read_document(path).map_err(fail)?);
+    }
+    let meaning =
+        meaning_tools::Meaning::build(model, &server.layouts, modules, passages).map_err(fail)?;
+    Ok(server.with_meaning(meaning))
+}
+
+#[cfg(not(feature = "text-model"))]
+fn with_text_model(
+    _server: Server,
+    _paths: &TextModelPaths,
+    _modules: &[construkt_netlist::Module],
+    _documents: &[&PathBuf],
+) -> Result<Server, StartError> {
+    Err(StartError::TextModel(
+        "this build has no text model support; reinstall with --features text-model".to_owned(),
+    ))
+}
+
+/// Whether `path` is a plain-text document (`.md`, `.markdown`, `.txt` or
+/// `.rst`), which is searched with the text model rather than parsed.
+#[must_use]
+pub fn is_document(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["md", "markdown", "txt", "rst"]
+            .iter()
+            .any(|known| e.eq_ignore_ascii_case(known))
+    })
 }
 
 fn load_layouts(
@@ -183,7 +263,11 @@ fn load_layouts(
     Ok(layouts)
 }
 
-fn load_design(paths: &[&PathBuf], top: Option<&str>) -> Result<Design, StartError> {
+/// The design, plus its module definitions for describing to a text model.
+fn load_design(
+    paths: &[&PathBuf],
+    top: Option<&str>,
+) -> Result<(Design, Vec<construkt_netlist::Module>), StartError> {
     let netlist =
         construkt_netlist::read_design(paths).map_err(|e| StartError::Netlist(e.to_string()))?;
     let graph = Connectivity::build(&netlist, top).map_err(|e| {
@@ -194,7 +278,7 @@ fn load_design(paths: &[&PathBuf], top: Option<&str>) -> Result<Design, StartErr
         };
         StartError::Netlist(format!("{e}{hint}"))
     })?;
-    Ok(Design {
+    let design = Design {
         files: paths
             .iter()
             .filter_map(|p| p.file_name())
@@ -204,7 +288,8 @@ fn load_design(paths: &[&PathBuf], top: Option<&str>) -> Result<Design, StartErr
         module_names: netlist.modules.iter().map(|m| m.name.clone()).collect(),
         module_fingerprints: construkt_embed::module_fingerprints(&netlist),
         warnings: netlist.warnings,
-    })
+    };
+    Ok((design, netlist.modules))
 }
 
 /// Serves `server` over standard input and output until the client disconnects.

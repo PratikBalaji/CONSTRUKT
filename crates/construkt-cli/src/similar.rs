@@ -25,6 +25,9 @@ pub enum Question {
     Instance(String),
     /// Names that resemble this text.
     Name(String),
+    /// Cells, modules and document passages that match this description,
+    /// using the optional text model.
+    Meaning(String),
 }
 
 impl Question {
@@ -34,13 +37,15 @@ impl Question {
         module: Option<String>,
         instance: Option<String>,
         name: Option<String>,
+        meaning: Option<String>,
     ) -> Result<Self, String> {
-        match (cell, module, instance, name) {
+        match (cell, module, instance, name, meaning) {
             (Some(c), ..) => Ok(Self::Cell(c)),
             (_, Some(m), ..) => Ok(Self::Module(m)),
-            (_, _, Some(i), _) => Ok(Self::Instance(i)),
-            (_, _, _, Some(n)) => Ok(Self::Name(n)),
-            _ => Err("choose --cell, --module, --instance or --name".to_owned()),
+            (_, _, Some(i), ..) => Ok(Self::Instance(i)),
+            (_, _, _, Some(n), _) => Ok(Self::Name(n)),
+            (.., Some(m)) => Ok(Self::Meaning(m)),
+            _ => Err("choose --cell, --module, --instance, --name or --meaning".to_owned()),
         }
     }
 }
@@ -53,17 +58,30 @@ pub struct Settings {
     pub limit: usize,
     /// For instances: nets with more pins than this are ignored as neighbors.
     pub max_fanout: usize,
+    /// For `--meaning`: the local text model.
+    pub text_model: Option<construkt_mcp::TextModelPaths>,
 }
 
 /// The files of a run, split into layouts and one netlist design.
 struct Inputs {
     layouts: Vec<(String, Library)>,
     design: Option<Netlist>,
+    /// Plain-text documents, only read for `--meaning`.
+    documents: Vec<PathBuf>,
 }
 
 /// Reads `files` and answers `question` as plain text.
 pub fn answer(files: &[PathBuf], question: &Question, s: &Settings) -> Result<String, String> {
     let inputs = read(files)?;
+    if let (Some(doc), false) = (
+        inputs.documents.first(),
+        matches!(question, Question::Meaning(_)),
+    ) {
+        return Err(format!(
+            "{} is a document; documents are only searched with --meaning",
+            doc.display()
+        ));
+    }
     match question {
         Question::Cell(name) => cells(&inputs, name, s.limit),
         Question::Module(name) => modules(netlist(&inputs)?, name, s.limit),
@@ -72,12 +90,16 @@ pub fn answer(files: &[PathBuf], question: &Question, s: &Settings) -> Result<St
             instances(&graph, path, s.limit, s.max_fanout)
         }
         Question::Name(text) => Ok(names(&inputs, text, s)),
+        Question::Meaning(text) => meaning(&inputs, text, s),
     }
 }
 
 fn read(files: &[PathBuf]) -> Result<Inputs, String> {
-    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) =
-        files.iter().partition(|p| Format::from_path(p).is_some());
+    let (documents, files): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        files.iter().partition(|p| construkt_mcp::is_document(p));
+    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) = files
+        .into_iter()
+        .partition(|p| Format::from_path(p).is_some());
     let layouts = layouts
         .into_iter()
         .map(|path| {
@@ -95,7 +117,11 @@ fn read(files: &[PathBuf]) -> Result<Inputs, String> {
     } else {
         Some(construkt_netlist::read_design(&netlists).map_err(|e| e.to_string())?)
     };
-    Ok(Inputs { layouts, design })
+    Ok(Inputs {
+        layouts,
+        design,
+        documents: documents.into_iter().cloned().collect(),
+    })
 }
 
 fn netlist(inputs: &Inputs) -> Result<&Netlist, String> {
@@ -244,6 +270,62 @@ fn names(inputs: &Inputs, text: &str, s: &Settings) -> String {
     out
 }
 
+#[cfg(feature = "text-model")]
+fn meaning(inputs: &Inputs, text: &str, s: &Settings) -> Result<String, String> {
+    use construkt_text::{design_items, docs, Catalog, TextModel};
+
+    let paths = s
+        .text_model
+        .as_ref()
+        .ok_or("--meaning needs a local text model: pass --text-model DIR")?;
+    let model = TextModel::load(&paths.model_dir, &paths.onnxruntime).map_err(|e| e.to_string())?;
+    let modules = inputs.design.as_ref().map_or(&[][..], |d| &d.modules[..]);
+    let mut items = design_items(
+        inputs
+            .layouts
+            .iter()
+            .map(|(name, lib)| (name.as_str(), lib)),
+        modules,
+    );
+    for path in &inputs.documents {
+        items.extend(docs::read_document(path).map_err(|e| e.to_string())?);
+    }
+    let catalog = Catalog::build(&model, items).map_err(|e| e.to_string())?;
+    let best = catalog
+        .search(&model, text, s.limit)
+        .map_err(|e| e.to_string())?;
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "closest in meaning to {text:?} ({} searched)",
+        catalog.len()
+    );
+    for (item, score) in best {
+        let place = item
+            .line
+            .map_or_else(|| item.source.clone(), |l| format!("{}:{l}", item.source));
+        let _ = writeln!(
+            out,
+            "  {score:.3}  {:<12} {}  [{place}]",
+            item.kind, item.name
+        );
+    }
+    Ok(out)
+}
+
+#[cfg(not(feature = "text-model"))]
+fn meaning(_inputs: &Inputs, _text: &str, s: &Settings) -> Result<String, String> {
+    if s.text_model.is_none() {
+        return Err("--meaning needs a local text model: pass --text-model DIR".to_owned());
+    }
+    Err(
+        "this construkt was built without the text model; reinstall with \
+         --features text-model"
+            .to_owned(),
+    )
+}
+
 /// Formats matches with their overall score and a per-aspect breakdown.
 fn report<K: AsRef<str>>(title: &str, query: &Fingerprint, best: Vec<(K, Comparison)>) -> String {
     let aspects: Vec<&str> = query.blocks.iter().map(|b| b.name).collect();
@@ -284,6 +366,7 @@ mod tests {
             top: None,
             limit: 10,
             max_fanout: 50,
+            text_model: None,
         };
         answer(&[fixture("counter.v")], question, &settings)
     }
@@ -310,6 +393,7 @@ mod tests {
             top: None,
             limit: 10,
             max_fanout: 50,
+            text_model: None,
         };
         // Two independent cells: no single top module.
         let dir = std::env::temp_dir().join(format!("construkt-similar-{}", std::process::id()));
@@ -327,6 +411,21 @@ mod tests {
             found.contains("note: nets and instances not searched"),
             "{found}"
         );
+    }
+
+    #[test]
+    fn documents_and_meaning_need_the_text_model() {
+        let err = ask(&Question::Meaning("reset".into())).unwrap_err();
+        assert!(err.contains("--text-model"), "{err}");
+        let settings = Settings {
+            top: None,
+            limit: 10,
+            max_fanout: 50,
+            text_model: None,
+        };
+        let readme = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+        let err = answer(&[readme], &Question::Name("x".into()), &settings).unwrap_err();
+        assert!(err.contains("only searched with --meaning"), "{err}");
     }
 
     #[test]

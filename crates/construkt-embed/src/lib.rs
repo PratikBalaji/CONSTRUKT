@@ -13,6 +13,9 @@
 //!   what kind of cells surround it.
 //! - **Names** ([`NameMatcher`]): fuzzy matching that tolerates typos,
 //!   abbreviations and different separators.
+//! - **Descriptions** ([`describe_cell`], [`describe_module`]): short
+//!   plain-text summaries for an optional text model to read (see the
+//!   `construkt-text` crate).
 //!
 //! Each fingerprint is split into named [`Block`]s (for example "layers"
 //! or "pins"), and a [`Comparison`] reports the similarity of every block
@@ -30,10 +33,12 @@
 //! assert!((best[0].1.score - 1.0).abs() < 1e-6);
 //! ```
 
+mod describe;
 mod layout;
 mod names;
 mod netlist;
 
+pub use describe::{describe_cell, describe_module, split_words};
 pub use layout::cell_fingerprints;
 pub use names::NameMatcher;
 pub use netlist::{function_name, instance_fingerprint, module_fingerprints};

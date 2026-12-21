@@ -43,6 +43,8 @@ claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*
 
 If more than one module could be the top of the netlist, add `"--netlist-top", "MODULE_NAME"`.
 
+To let the agent search by meaning, including your own Markdown or text documents, add `"--text-model", "/abs/model-folder", "--onnxruntime", "/abs/libonnxruntime.so"` and list the documents with the other files. This needs a build with the text model; see [Search by meaning](text-model.md).
+
 ## 3. Ask questions
 
 For example:
@@ -76,6 +78,7 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `similar_modules` | `module`, optional `limit` | Netlist modules built from the same kinds of parts, wired the same way |
 | `similar_instances` | `instance`, optional `limit`, `max_fanout` | Instances of the same kind of cell with the same kinds of neighbors |
 | `fuzzy_find` | `text`, optional `limit` | Layout cells, modules, nets and instances whose names resemble the text, tolerating case, separators and small typos |
+| `search_by_meaning` | `text`, optional `kind` (`layout cell`, `module`, `document`), `limit` | Only with the optional text model: cells, modules and document passages closest in meaning, with file and line for documents. See [Search by meaning](text-model.md) |
 
 All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
 

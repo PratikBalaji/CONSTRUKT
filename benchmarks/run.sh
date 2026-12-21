@@ -49,3 +49,11 @@ FAM="$REPO/target/release/examples/families"
 echo "layout:"; "$FAM" layout "$WORK/sky130_rows.gds" | head -4
 echo "spice:";  find "$CELLS" -name "*.spice" -print0 | xargs -0 "$FAM" netlist | head -4
 echo "cdl:";    find "$CELLS" -name "*.cdl" -print0 | xargs -0 "$FAM" netlist | head -4
+
+if [ -n "${CONSTRUKT_TEXT_MODEL:-}" ] && [ -n "${ORT_DYLIB_PATH:-}" ]; then
+  echo "== Search by meaning: library descriptions vs CONSTRUKT's cell descriptions"
+  cargo run -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-text --example describe_eval -- \
+    "$CONSTRUKT_TEXT_MODEL" "$ORT_DYLIB_PATH" "$CELLS"
+else
+  echo "== Search by meaning: skipped (set CONSTRUKT_TEXT_MODEL and ORT_DYLIB_PATH to run)"
+fi

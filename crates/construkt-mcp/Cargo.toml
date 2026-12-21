@@ -17,6 +17,7 @@ construkt-gds = { path = "../construkt-gds" }
 construkt-graph = { path = "../construkt-graph" }
 construkt-index = { path = "../construkt-index" }
 construkt-netlist = { path = "../construkt-netlist" }
+construkt-text = { path = "../construkt-text", optional = true }
 rmcp = { version = "3.16", features = ["server", "transport-io", "macros"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt", "macros", "io-std"] }
@@ -25,3 +26,7 @@ tokio = { version = "1", features = ["rt", "macros", "io-std"] }
 rmcp = { version = "3.16", features = ["client"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }
+
+[features]
+# Search by meaning with a local text model (see construkt-text).
+text-model = ["dep:construkt-text"]

@@ -32,6 +32,8 @@
 
 **LLM (large language model):** An AI model that reads and writes text, such as the ones behind chat assistants.
 
+**ONNX Runtime:** A free, open-source engine from Microsoft that runs AI models stored in the ONNX file format. CONSTRUKT's optional text model runs on it, on your computer.
+
 **Net:** A single electrical connection: everything that is wired together and carries the same signal.
 
 **Netlist:** A list of all the components in a circuit and the nets that connect them. It describes the wiring, not the physical shapes.
@@ -47,3 +49,5 @@
 **SPICE:** A text format that lists circuit parts (transistors, resistors and so on) and the nets joining them. Originally made for circuit simulation.
 
 **Verilog:** A language for describing chips. A *structural* or *gate-level* Verilog file is simply a netlist: which cells are used and how they are wired.
+
+**Text model (sentence embedding model):** A small AI model that turns a sentence into a list of numbers, so that sentences with similar meanings get similar numbers. It reads text but never writes any. CONSTRUKT can optionally use one to search by meaning.

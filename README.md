@@ -39,7 +39,7 @@ Chips first:
 
 ## Status
 
-Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE connectivity graph, built-in design fingerprints for look-alike search and the MCP server for AI agents all work, each checked against an independent tool or answer key. An optional local AI text model and OASIS are next. Contributions and ideas are welcome.
+Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE connectivity graph, built-in design fingerprints for look-alike search and the MCP server for AI agents all work, each checked against an independent tool or answer key. An optional local text model can also search designs and documents by meaning. OASIS is next. Contributions and ideas are welcome.
 
 ## Layout of this repo
 
@@ -51,6 +51,7 @@ Early but real: the GDSII reader, the exact geometry index, the Verilog/SPICE co
 | `construkt-netlist` | Structural Verilog and SPICE/CDL netlist readers |
 | `construkt-graph` | Connectivity graph: nets, pins, drivers, tracing between cells |
 | `construkt-embed` | Design fingerprints: look-alike cells, modules and instances, fuzzy name search |
+| `construkt-text` | Optional local text model: search cells, modules and documents by meaning (off by default) |
 | `construkt-mcp` | MCP server exposing read-only layout and netlist tools to AI agents |
 | `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `similar`, `mcp`) |
 
@@ -65,6 +66,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | 8.1 M-shape design | indexed in 3.2 s, **35 µs** median query |
 | Real SKY130 chip netlist (487k cells, 1.8 M pins) vs. SpyDrNet | **760 / 760 nets identical**, loaded in 1.7 s (SpyDrNet: 70 s) |
 | Look-alike search: does each SKY130 cell find its other drive strengths? | in top 5 for **85–94%** of cells (random: under 1%), no AI model |
+| Optional text model: find a SKY130 cell from its one-line description | top 5 for **25%** (fuzzy names: 16%, random: about 3%) |
 
 ## Use it from your AI agent
 
@@ -73,7 +75,7 @@ cargo install --git https://github.com/PratikBalaji/CONSTRUKT construkt-cli
 claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*.cdl
 ```
 
-Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* or *"what drives net n42, and how does it reach the output register?"*. Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list.
+Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* or *"what drives net n42, and how does it reach the output register?"*. Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list. To let it search your specs and the design by meaning, see [Search by meaning](docs/text-model.md).
 
 ## Getting started
 
@@ -107,7 +109,7 @@ cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counte
 2. ~~R-tree index with layer-aware region queries~~ ✅
 3. ~~Structural Verilog / SPICE netlist parser and connectivity graph~~ ✅
 4. Layout-to-netlist cross-references
-5. Embedding pipeline and hybrid retrieval (vector + spatial + graph): ✅ built-in fingerprints; optional local text model next
+5. Embedding pipeline and hybrid retrieval (vector + spatial + graph): ✅ built-in fingerprints and an optional local text model ([search by meaning](docs/text-model.md))
 6. LLM-facing query API that cites source coordinates
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
 8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout and netlist; agent netlist questions to follow

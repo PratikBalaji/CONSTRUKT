@@ -315,3 +315,67 @@ async fn finds_look_alikes_and_fuzzy_names() {
     assert!(err.contains("fuzzy_find"), "{err}");
     client.cancel().await.unwrap();
 }
+
+#[test]
+fn documents_need_a_text_model() {
+    let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+    let files = [dir.join("counter.v"), dir.join("notes.md")];
+    let err = construkt_mcp::load(&files, &construkt_mcp::Options::default()).unwrap_err();
+    assert!(err.to_string().contains("--text-model"), "{err}");
+}
+
+#[cfg(not(feature = "text-model"))]
+#[test]
+fn text_model_needs_the_feature() {
+    let options = construkt_mcp::Options {
+        text_model: Some(construkt_mcp::TextModelPaths {
+            model_dir: "model".into(),
+            onnxruntime: "libonnxruntime.so".into(),
+        }),
+        ..construkt_mcp::Options::default()
+    };
+    let err = construkt_mcp::load(&netlist_fixtures(), &options).unwrap_err();
+    assert!(err.to_string().contains("--features text-model"), "{err}");
+}
+
+/// Runs only with the `text-model` feature and a local model:
+/// `CONSTRUKT_TEXT_MODEL=DIR CONSTRUKT_ONNXRUNTIME=FILE cargo test -p construkt-mcp --features text-model`.
+#[cfg(feature = "text-model")]
+#[tokio::test]
+async fn searches_by_meaning() {
+    let (Some(model_dir), Some(onnxruntime)) = (
+        std::env::var_os("CONSTRUKT_TEXT_MODEL"),
+        std::env::var_os("CONSTRUKT_ONNXRUNTIME"),
+    ) else {
+        eprintln!("skipped: set CONSTRUKT_TEXT_MODEL and CONSTRUKT_ONNXRUNTIME to run");
+        return;
+    };
+    let mut files = vec![fixture()];
+    files.extend(netlist_fixtures());
+    files.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/notes.md"
+    )));
+    let options = construkt_mcp::Options {
+        text_model: Some(construkt_mcp::TextModelPaths {
+            model_dir: model_dir.into(),
+            onnxruntime: onnxruntime.into(),
+        }),
+        ..construkt_mcp::Options::default()
+    };
+    let client = serve(construkt_mcp::load(&files, &options).unwrap()).await;
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "search_by_meaning"));
+
+    let found = call(
+        &client,
+        "search_by_meaning",
+        json!({"text": "what happens when the reset pin goes low", "kind": "document", "limit": 1}),
+    )
+    .await
+    .unwrap();
+    let top = &found["matches"][0];
+    assert_eq!(top["name"], "notes.md");
+    assert_eq!(top["line"], 5, "{found}");
+    client.cancel().await.unwrap();
+}
