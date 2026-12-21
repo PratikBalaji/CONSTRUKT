@@ -51,6 +51,33 @@ impl Rect {
         self.max
     }
 
+    /// Horizontal span in database units.
+    #[must_use]
+    pub const fn width(&self) -> u64 {
+        self.max.x.abs_diff(self.min.x)
+    }
+
+    /// Vertical span in database units.
+    #[must_use]
+    pub const fn height(&self) -> u64 {
+        self.max.y.abs_diff(self.min.y)
+    }
+
+    /// Area in square database units.
+    #[must_use]
+    pub const fn area(&self) -> u128 {
+        self.width() as u128 * self.height() as u128
+    }
+
+    /// The smallest rectangle containing both rectangles.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        Self {
+            min: Point::new(self.min.x.min(other.min.x), self.min.y.min(other.min.y)),
+            max: Point::new(self.max.x.max(other.max.x), self.max.y.max(other.max.y)),
+        }
+    }
+
     /// The smallest rectangle containing every point, or `None` if there are none.
     #[must_use]
     pub fn bounding<'a>(points: impl IntoIterator<Item = &'a Point>) -> Option<Self> {
@@ -102,6 +129,27 @@ pub struct Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_spans_and_area_cover_the_full_coordinate_range() {
+        let r = Rect::new(
+            Point::new(i64::MIN, i64::MIN),
+            Point::new(i64::MAX, i64::MAX),
+        );
+        assert_eq!(r.width(), u64::MAX);
+        assert_eq!(r.height(), u64::MAX);
+        assert_eq!(r.area(), u128::from(u64::MAX).pow(2));
+        assert_eq!(Rect::new(Point::new(2, 2), Point::new(2, 5)).area(), 0);
+    }
+
+    #[test]
+    fn rectangle_union_bounds_both_inputs() {
+        let a = Rect::new(Point::new(-3, 2), Point::new(1, 6));
+        let b = Rect::new(Point::new(4, -5), Point::new(7, -2));
+        assert_eq!(a.union(&b), Rect::new(Point::new(-3, -5), Point::new(7, 6)));
+        assert_eq!(a.union(&b), b.union(&a));
+        assert_eq!(a.union(&a), a);
+    }
 
     #[test]
     fn rect_normalizes_corners() {
