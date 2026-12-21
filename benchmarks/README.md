@@ -12,6 +12,7 @@ Results below are from December 2026 on a 4-core cloud VM (Linux, 15 GB RAM), CO
 | --- | --- | --- |
 | `sky130_rows.gds` (accuracy) | The rows block placed once as-is, once rotated 180°, and as a 2×1 array rotated 90° | 439 cells, **224,368** flattened shapes and labels |
 | `sky130_scale.gds` (speed) | A 12×12 array of the rows block | **8.1 million** flattened shapes, 0.83 × 1.68 mm |
+| `sky130_chip.gds` (scale) | A 10×10 array of the speed design, made by [`tile.py`](tile.py) | **808 million** flattened shapes, 8.4 × 16.9 mm (bigger than most real chips) |
 
 ## 1. Accuracy against an independent oracle
 
@@ -26,19 +27,21 @@ The total shape count also matches (224,368 vs 224,368). This covers mirrored ro
 
 ## 2. Speed
 
-`speed.py` runs 5,000 random "what's here?" probes (windows up to 2 µm) on the 8.1 M-shape design. These are single-threaded release builds.
+`speed.py` runs 5,000 random "what's here?" probes (windows up to 2 µm). These are single-threaded release builds. Peak memory is for the whole query program, including the 100,000 results it keeps for checking.
 
-| Metric | Result |
-| --- | --- |
-| Read GDSII file (4.2 MB) | 17 ms |
-| Flatten and build index (8.1 M shapes) | 3.2 s |
-| Query latency, median | **35 µs** |
-| Query latency, 99th percentile | 80 µs |
-| Peak memory | 2.4 GB |
+| Metric | 8.1 M shapes | 808 M shapes |
+| --- | --- | --- |
+| Read GDSII file (4.2 MB) | 17 ms | 24 ms |
+| Build index | **23 ms** | **23 ms** |
+| Query latency, median | **11 µs** | **12 µs** |
+| Query latency, 99th percentile | 56 µs | 60 µs |
+| Peak memory | **86 MB** | **85 MB** |
 
-On the 224 k-shape accuracy design, the index builds in 79 ms and the median query takes 9 to 12 µs.
+Both designs cost the same because the index keeps the design's hierarchy: each cell gets its own small map, stored once however many times it is placed, and a query only walks into the copies that overlap it. On the 224 k-shape accuracy design, the index builds in about 35 ms and the median query takes 8 to 11 µs.
 
-**Honest limit:** memory grows with the *flattened* design, at about 300 bytes per shape. That's fine for blocks and small chips, but a full modern SoC needs the planned hierarchy-aware index (see the roadmap).
+Before this index (December 2026, flattening every shape first), the 8.1 M-shape design took 3.2 s to build and 2.4 GB of memory, with a 35 µs median query. The 808 M-shape design would have needed about 240 GB.
+
+**Honest limit:** a design stored *flat*, with millions of shapes in one cell, still costs memory per shape, about 375 bytes for the file and the map together (see benchmark 7). Most tools write hierarchical files.
 
 ## 3. Agent Q&A through the MCP server
 
@@ -124,12 +127,12 @@ Precision and recall are 100% on all three. The crate's own tests add small file
 
 Speed on the 8.1 M-shape design, saved as OASIS by KLayout:
 
-| File | Size | Read | Flatten and build index | Peak memory |
-| --- | --- | --- | --- | --- |
-| Hierarchical (`sky130_scale_klayout.oas`) | 0.35 MB | 18 ms | 3.7 s | 2.4 GB |
-| Already flat (`sky130_scale_klayout_flat.oas`) | 1.3 MB | 0.7 s | 3.3 s | 3.6 GB |
+| File | Size | Read | Build index | Peak memory | Median query |
+| --- | --- | --- | --- | --- | --- |
+| Hierarchical (`sky130_scale_klayout.oas`) | 0.35 MB | 19 ms | 23 ms | 80 MB | 13 µs |
+| Already flat (`sky130_scale_klayout_flat.oas`) | 1.3 MB | 0.7 s | 3.2 s | 3.0 GB | 58 µs |
 
-Queries run on the same index whichever format the design came from, so query times match benchmark 2 within the noise of a shared VM (median 47 to 52 µs on this run). A flat file costs more memory because every shape is held once by the reader and again by the index.
+The hierarchical file performs like the GDSII version in benchmark 2. The flat one has 8.1 million shapes in a single cell, so there is no hierarchy to save memory with.
 
 ## Reproducing
 

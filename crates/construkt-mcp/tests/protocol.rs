@@ -136,6 +136,7 @@ async fn answers_layout_questions() {
     .await
     .unwrap();
     assert_eq!(hits["total"], 1);
+    assert_eq!(hits["complete"], true);
     assert_eq!(hits["shapes"][0]["instance_path"], "TOP/INV#e1[3,1]");
     assert_eq!(hits["shapes"][0]["bbox"], json!([1.38, 2.72, 1.84, 5.44]));
 

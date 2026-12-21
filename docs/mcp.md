@@ -80,6 +80,8 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `fuzzy_find` | `text`, optional `limit` | Layout cells, modules, nets and instances whose names resemble the text, tolerating case, separators and small typos |
 | `search_by_meaning` | `text`, optional `kind` (`layout cell`, `module`, `document`), `limit` | Only with the optional text model: cells, modules and document passages closest in meaning, with file and line for documents. See [Search by meaning](text-model.md) |
 
+`query_region` and `find_labels` report a `total` and stop counting at 100,000 matches, so a question about a whole chip answers quickly. When that happens, `complete` is `false`: ask about a smaller region or fewer layers.
+
 All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
 
 ## Safety
