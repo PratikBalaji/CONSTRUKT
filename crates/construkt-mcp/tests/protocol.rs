@@ -88,10 +88,14 @@ async fn advertises_read_only_tools() {
             "find_instances",
             "find_labels",
             "find_nets",
+            "fuzzy_find",
             "list_cells",
             "list_layouts",
             "netlist_summary",
             "query_region",
+            "similar_cells",
+            "similar_instances",
+            "similar_modules",
             "trace_connection"
         ]
     );
@@ -259,5 +263,119 @@ async fn netlist_tools_explain_when_no_netlist_is_loaded() {
         .await
         .unwrap_err();
     assert!(err.contains("no netlist is loaded"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn finds_look_alikes_and_fuzzy_names() {
+    let client = connect().await;
+
+    let cells = call(
+        &client,
+        "similar_cells",
+        json!({"layout": "gdstk_inverter", "cell": "INV"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cells["compared_on"], json!(["layers", "shapes", "pins"]));
+    // TOP is made of nothing but INV copies, so it has the same layer mix.
+    assert_eq!(cells["matches"][0]["name"], "TOP");
+    assert_eq!(
+        cells["matches"][0]["aspects"][0],
+        json!({"aspect": "layers", "score": 1.0})
+    );
+
+    let twins = call(
+        &client,
+        "similar_instances",
+        json!({"instance": "q_reg_0_"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(twins["matches"][0]["name"], "q_reg_1_");
+    assert_eq!(twins["matches"][0]["cell"], "sky130_fd_sc_hd__dfrtp_1");
+
+    let found = call(&client, "fuzzy_find", json!({"text": "qreg 1"}))
+        .await
+        .unwrap();
+    assert_eq!(found["matches"][0]["name"], "q_reg_1_");
+    assert_eq!(found["matches"][0]["kind"], "instance");
+
+    let modules = call(&client, "similar_modules", json!({"module": "counter"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        modules["matches"],
+        json!([]),
+        "the only module with contents"
+    );
+    let err = call(&client, "similar_modules", json!({"module": "nope"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("fuzzy_find"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+#[test]
+fn documents_need_a_text_model() {
+    let dir = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+    let files = [dir.join("counter.v"), dir.join("notes.md")];
+    let err = construkt_mcp::load(&files, &construkt_mcp::Options::default()).unwrap_err();
+    assert!(err.to_string().contains("--text-model"), "{err}");
+}
+
+#[cfg(not(feature = "text-model"))]
+#[test]
+fn text_model_needs_the_feature() {
+    let options = construkt_mcp::Options {
+        text_model: Some(construkt_mcp::TextModelPaths {
+            model_dir: "model".into(),
+            onnxruntime: "libonnxruntime.so".into(),
+        }),
+        ..construkt_mcp::Options::default()
+    };
+    let err = construkt_mcp::load(&netlist_fixtures(), &options).unwrap_err();
+    assert!(err.to_string().contains("--features text-model"), "{err}");
+}
+
+/// Runs only with the `text-model` feature and a local model:
+/// `CONSTRUKT_TEXT_MODEL=DIR CONSTRUKT_ONNXRUNTIME=FILE cargo test -p construkt-mcp --features text-model`.
+#[cfg(feature = "text-model")]
+#[tokio::test]
+async fn searches_by_meaning() {
+    let (Some(model_dir), Some(onnxruntime)) = (
+        std::env::var_os("CONSTRUKT_TEXT_MODEL"),
+        std::env::var_os("CONSTRUKT_ONNXRUNTIME"),
+    ) else {
+        eprintln!("skipped: set CONSTRUKT_TEXT_MODEL and CONSTRUKT_ONNXRUNTIME to run");
+        return;
+    };
+    let mut files = vec![fixture()];
+    files.extend(netlist_fixtures());
+    files.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/notes.md"
+    )));
+    let options = construkt_mcp::Options {
+        text_model: Some(construkt_mcp::TextModelPaths {
+            model_dir: model_dir.into(),
+            onnxruntime: onnxruntime.into(),
+        }),
+        ..construkt_mcp::Options::default()
+    };
+    let client = serve(construkt_mcp::load(&files, &options).unwrap()).await;
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "search_by_meaning"));
+
+    let found = call(
+        &client,
+        "search_by_meaning",
+        json!({"text": "what happens when the reset pin goes low", "kind": "document", "limit": 1}),
+    )
+    .await
+    .unwrap();
+    let top = &found["matches"][0];
+    assert_eq!(top["name"], "notes.md");
+    assert_eq!(top["line"], 5, "{found}");
     client.cancel().await.unwrap();
 }

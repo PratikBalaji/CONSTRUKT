@@ -1,6 +1,7 @@
 //! The `construkt` command line tool.
 
 mod netlist;
+mod similar;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -80,6 +81,45 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+    /// Find look-alikes: layout cells with the same layer mix, modules
+    /// built from the same parts, instances wired the same way, or names
+    /// that resemble some text.
+    ///
+    /// Give GDSII layouts and/or netlists. Matching uses built-in design
+    /// fingerprints: no AI model and no network. Each match shows an
+    /// overall score from 0 to 1 and which aspects agreed.
+    Similar {
+        /// Files to search: GDSII layouts and/or netlists.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Layout cells shaped like this cell.
+        #[arg(long, group = "question", required_unless_present_any = ["module", "instance", "name", "meaning"])]
+        cell: Option<String>,
+        /// Netlist modules built like this module.
+        #[arg(long, group = "question")]
+        module: Option<String>,
+        /// Instances wired like this instance (hierarchical path).
+        #[arg(long, group = "question")]
+        instance: Option<String>,
+        /// Cells, modules, nets and instances whose names resemble this text.
+        #[arg(long, group = "question")]
+        name: Option<String>,
+        /// Cells, modules and document passages that match this plain-language
+        /// description. Needs --text-model.
+        #[arg(long, group = "question", requires = "text_model")]
+        meaning: Option<String>,
+        /// Top module of the netlist design. Default: its only top module.
+        #[arg(long)]
+        top: Option<String>,
+        /// For --instance: ignore nets with more pins than this (power, clocks).
+        #[arg(long, default_value_t = 50)]
+        max_fanout: usize,
+        /// Show at most this many matches.
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[command(flatten)]
+        text: TextModelArgs,
+    },
     /// Run an MCP server so AI agents can query these designs.
     ///
     /// Give GDSII layouts and/or netlists (Verilog, SPICE). The agent can
@@ -96,7 +136,38 @@ enum Command {
         /// Top module of the netlist design. Default: its only top module.
         #[arg(long)]
         netlist_top: Option<String>,
+        #[command(flatten)]
+        text: TextModelArgs,
     },
+}
+
+/// Where to find the optional local text model.
+#[derive(clap::Args)]
+struct TextModelArgs {
+    /// Folder of a local sentence embedding model (model.onnx, tokenizer.json,
+    /// ...) for searching by meaning. Needs a build with --features text-model.
+    #[arg(long, value_name = "DIR")]
+    text_model: Option<PathBuf>,
+    /// ONNX Runtime library to run the text model with. Default: the
+    /// `ORT_DYLIB_PATH` environment variable.
+    #[arg(long, value_name = "FILE", requires = "text_model")]
+    onnxruntime: Option<PathBuf>,
+}
+
+impl TextModelArgs {
+    fn paths(self) -> Result<Option<construkt_mcp::TextModelPaths>, String> {
+        let Some(model_dir) = self.text_model else {
+            return Ok(None);
+        };
+        let onnxruntime = self
+            .onnxruntime
+            .or_else(|| std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from))
+            .ok_or("--text-model needs the ONNX Runtime library: pass --onnxruntime FILE or set ORT_DYLIB_PATH")?;
+        Ok(Some(construkt_mcp::TextModelPaths {
+            model_dir,
+            onnxruntime,
+        }))
+    }
 }
 
 fn main() -> ExitCode {
@@ -172,28 +243,55 @@ fn run(cli: Cli) -> Result<String, String> {
             }
             Ok(out)
         }
+        Command::Similar {
+            files,
+            cell,
+            module,
+            instance,
+            name,
+            meaning,
+            top,
+            max_fanout,
+            limit,
+            text,
+        } => {
+            let question = similar::Question::from_flags(cell, module, instance, name, meaning)?;
+            let settings = similar::Settings {
+                top,
+                limit,
+                max_fanout,
+                text_model: text.paths()?,
+            };
+            similar::answer(&files, &question, &settings)
+        }
         Command::Mcp {
             files,
             top,
             netlist_top,
+            text,
         } => {
             let options = construkt_mcp::Options {
                 layout_top: top,
                 netlist_top,
+                text_model: text.paths()?,
             };
-            let server = construkt_mcp::load(&files, &options).map_err(|e| e.to_string())?;
-            // Status goes to stderr: stdout carries the MCP protocol.
-            eprintln!("construkt: serving {} file(s) over MCP", files.len());
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
-            runtime
-                .block_on(construkt_mcp::serve_stdio(server))
-                .map_err(|e| e.to_string())?;
-            Ok(String::new())
+            serve(&files, &options)
         }
     }
+}
+
+fn serve(files: &[PathBuf], options: &construkt_mcp::Options) -> Result<String, String> {
+    let server = construkt_mcp::load(files, options).map_err(|e| e.to_string())?;
+    // Status goes to stderr: stdout carries the MCP protocol.
+    eprintln!("construkt: serving {} file(s) over MCP", files.len());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime
+        .block_on(construkt_mcp::serve_stdio(server))
+        .map_err(|e| e.to_string())?;
+    Ok(String::new())
 }
 
 fn load(file: &PathBuf) -> Result<Library, String> {

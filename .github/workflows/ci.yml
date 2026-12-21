@@ -21,6 +21,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
+      # The optional text model: must build, lint and pass its model-free tests.
+      - run: cargo clippy -p construkt-cli --features text-model --all-targets -- -D warnings
+      - run: cargo test -p construkt-text -p construkt-mcp -p construkt-cli --features construkt-cli/text-model,construkt-mcp/text-model
       - run: cargo doc --no-deps --all
         env:
           RUSTDOCFLAGS: -D warnings

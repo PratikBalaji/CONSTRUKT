@@ -118,11 +118,42 @@ Anything the reader can't use, such as simulation-only code in a Verilog file, i
 
 ## Step 5: Build the catalog (embeddings)
 
-**What it does:** Creates a short numeric "fingerprint" (an *embedding*) for each block, wire, and piece of documentation, so that things that are similar get similar fingerprints.
+**What it does:** Creates a short numeric "fingerprint" (an *embedding*) for each layout cell, each netlist block and each placed cell, so that things that are built alike get similar fingerprints. It also lets you search names loosely, so a rough guess still finds the right thing.
 
-**Why it matters:** Sometimes you don't know the exact name of what you're looking for. You want "blocks that look like this one" or "anything related to clock gating." Fingerprints let the system find likely matches by similarity, the way a music app suggests songs that sound like the one you're playing.
+**Why it matters:** Sometimes you don't know the exact name of what you're looking for. You want "blocks that look like this one" or "the cell called something like clk gate." Fingerprints let the system find likely matches by similarity, the way a music app suggests songs that sound like the one you're playing.
 
-**In the code:** planned (see the roadmap).
+**In the code:** `construkt-embed`.
+
+**Status: working (built-in fingerprints).** No AI model is involved: CONSTRUKT simply counts things it already knows about the design.
+
+```sh
+F=crates/construkt-mcp/tests/fixtures
+construkt similar $F/counter.v $F/cells.cdl --instance q_reg_0_  # cells wired like this one
+construkt similar $F/counter.v $F/cells.cdl --name "qreg 1"      # names that resemble this
+construkt similar chip.gds --cell sky130_fd_sc_hd__nand2_1       # layout cells shaped like this
+construkt similar cells/*.cdl --module sky130_fd_sc_hd__a21oi_1  # blocks built like this
+```
+
+```text
+instances wired like q_reg_0_ (compared on: function, neighbors, pins)
+  0.883  q_reg_1_ (sky130_fd_sc_hd__dfrtp_1)  [function 1.00, neighbors 0.71, pins 1.00]
+  0.535  _2_ (sky130_fd_sc_hd__xor2_1)  [function 0.00, neighbors 0.84, pins 0.99]
+```
+
+Each match gets an overall score from 0 (nothing alike) to 1 (identical), plus a score for each part of the fingerprint, so you can see *why* two things matched.
+
+What goes into a fingerprint:
+
+1. **A layout cell:** which layers it uses and how much area each one covers, roughly how many shapes it has, and the names of its pin labels. Cells placed inside it count too, scaled up by how many times they're placed.
+2. **A netlist block:** which parts it is built from (for example "4 transistors" or "2 NAND gates and a flip-flop") and how they're wired: how many wires join two gates, how many reach the outside, and so on. The counts are reduced to ratios, so a bigger version of the same circuit (with twice as many transistors in parallel) still looks the same.
+3. **A placed cell:** what kind of cell it is (`nand2_4` counts as a `nand2`), what kinds of cells it is wired to, and how many inputs and outputs it has.
+4. **A name:** for loose name search, each name is cut into overlapping three-letter pieces, ignoring case and punctuation. Names that share more pieces score higher, so `clkgate` finds `CLK_GATE_3`.
+
+**How good is it?** On the SKY130 cell library, a cell's closest match is the same logic gate in another size about half the time from the layout or SPICE, and 86% of the time from CDL netlists. It's in the top five 85 to 94% of the time. Guessing at random would be right less than 1% of the time. See [benchmark 5](../benchmarks/README.md#5-look-alike-search-with-design-fingerprints).
+
+**Optional: search by meaning.** If you install CONSTRUKT with its optional text model, you can also search by description: `--meaning "flip-flop with asynchronous reset"`. This works on your own documents (specs, notes) too. The model is a small AI that turns sentences into fingerprints so that similar meanings land close together. It runs entirely on your computer with files you download once, and it never writes text. It is off unless you switch it on. See [Search by meaning](text-model.md).
+
+**Known limits (for now):** the fingerprints can't tell mirror-image gates apart (AND-OR versus OR-AND), because they are built from the same parts. Searching compares against every item one by one, which is fine for thousands of cells but not millions. The text model knows ordinary language well but not cell abbreviations like `a21oi`, so it helps most with documents.
 
 ---
 
@@ -152,7 +183,7 @@ Anything the reader can't use, such as simulation-only code in a Verilog file, i
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are eleven questions it can ask today: five about the layout and six about the wiring (see [the tool list](mcp.md#tools)).
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are fifteen questions it can ask today: five about the layout, six about the wiring and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -164,6 +195,7 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 2. **A real AI, tested like a new hire.** An AI assistant that had never seen the design answered 13 engineering questions using only CONSTRUKT's plug-in, and got all 13 right. Its first attempt missed one because our tool's wording was ambiguous, so we fixed the tool rather than the test.
 3. **Speed on something big.** A design with 8 million shapes is ready to search in about 3 seconds, and each question takes about 35 millionths of a second.
 4. **A second opinion on the wiring.** We loaded a real SKY130 chip netlist (about 487,000 cells and 1.8 million pins) into CONSTRUKT and into SpyDrNet, a separate netlist library. For every pin we asked "which other pins share its wire?" The two agreed on all 760 connected wires. CONSTRUKT took 2 seconds and SpyDrNet took 70.
+5. **Does "similar" mean similar?** In a cell library, every gate comes in several sizes. We asked CONSTRUKT for each cell's closest look-alike, without letting it see the names, and checked whether it picked the same gate in another size. It did up to 86% of the time, and the right answer was in its top five up to 94% of the time.
 
 ## Keeping it safe
 
@@ -184,4 +216,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading layouts and netlists), 3 (the map) and 4 (the wiring diagram) work today, and so does the plug-in that lets AI agents use them. Next up is the catalog (step 5). See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram) and the built-in part of 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is reading OASIS layouts. See the [roadmap in the main README](../README.md#roadmap).

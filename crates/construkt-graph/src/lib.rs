@@ -242,6 +242,12 @@ impl Connectivity {
         &self.instances
     }
 
+    /// The ids of all leaf instances, in order.
+    pub fn instance_ids(&self) -> impl Iterator<Item = InstId> + '_ {
+        // The instance count was checked against u32 when the graph was built.
+        (0..self.instances.len()).map(|i| InstId(u32::try_from(i).unwrap_or(u32::MAX)))
+    }
+
     /// All nets.
     #[must_use]
     pub fn nets(&self) -> &[Net] {
