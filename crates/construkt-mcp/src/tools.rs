@@ -23,7 +23,7 @@ const DEFAULT_RESULTS: usize = 100;
 
 /// Matches counted before a search stops, so a query over a whole
 /// full-chip design answers quickly instead of listing billions of shapes.
-const MAX_SCANNED: usize = 100_000;
+pub(crate) const MAX_SCANNED: usize = 100_000;
 
 const INSTRUCTIONS: &str = "\
 CONSTRUKT answers questions about chip designs using the original design \

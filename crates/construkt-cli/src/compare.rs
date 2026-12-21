@@ -10,6 +10,10 @@ use construkt_xref::{compare, net_labels};
 
 use crate::{load, single_top, to_user};
 
+/// Labels `--net` collects at most; a label inside a heavily repeated cell
+/// could otherwise mean billions.
+const MAX_LABELS: usize = 100_000;
+
 /// What to compare.
 #[derive(clap::Args)]
 pub struct Settings {
@@ -127,18 +131,20 @@ fn locate(
     let id = graph
         .net_id(name)
         .ok_or_else(|| format!("no net named {name:?} in the netlist"))?;
-    let mut hits = net_labels(index, graph, id, true);
+    let mut found = net_labels(index, graph, id, true, MAX_LABELS);
     let mut scope = "top cell";
-    if hits.is_empty() {
-        hits = net_labels(index, graph, id, false);
+    if found.hits.is_empty() {
+        found = net_labels(index, graph, id, false, MAX_LABELS);
         scope = "anywhere";
     }
+    let hits = found.hits;
+    let at_least = if found.complete { "" } else { "at least " };
     let units = index.units();
     let net = graph.net(id);
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "Net {} ({} pin(s)): {} label(s) in the layout ({scope})",
+        "Net {} ({} pin(s)): {at_least}{} label(s) in the layout ({scope})",
         net.name,
         net.pins.len(),
         hits.len()

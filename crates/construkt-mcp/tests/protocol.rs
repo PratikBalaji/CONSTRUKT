@@ -363,6 +363,7 @@ async fn compares_layout_with_netlist() {
     .unwrap();
     assert_eq!(found["scope"], "top cell");
     assert_eq!(found["total"], 1);
+    assert_eq!(found["complete"], true);
     assert_eq!(found["labels"][0]["bbox"], json!([0.3, -0.05, 0.3, -0.05]));
 
     let err = call(
