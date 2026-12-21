@@ -8,8 +8,8 @@ import argparse
 import json
 import pathlib
 import random
-import resource
 import subprocess
+import sys
 import tempfile
 
 import gdstk
@@ -41,10 +41,14 @@ def main():
     subprocess.run(["cargo", "build", "-q", "--release", "-p", "construkt-index",
                     "--example", "batch_query"], cwd=args.repo, check=True)
     exe = pathlib.Path(args.repo, "target/release/examples/batch_query")
-    before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    out = subprocess.run([str(exe), args.design, top.name, f.name],
+    # Run the query program from a fresh Python process, so its peak memory
+    # is measured alone (this process's children include cargo).
+    probe = ("import resource, subprocess, sys; "
+             "subprocess.run(sys.argv[1:], check=True); "
+             "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, file=sys.stderr)")
+    out = subprocess.run([sys.executable, "-c", probe, str(exe), args.design, top.name, f.name],
                          check=True, capture_output=True, text=True)
-    peak_mb = max(before, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss) / 1024
+    peak_mb = int(out.stderr.strip().splitlines()[-1]) / 1024
     r = json.loads(out.stdout)
     hits = sum(len(x) for x in r["results"])
     print(json.dumps({

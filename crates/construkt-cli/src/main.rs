@@ -39,7 +39,7 @@ enum Command {
         /// Only these layers, as LAYER/DATATYPE (repeatable). Default: all layers.
         #[arg(long = "layer", value_parser = parse_layer)]
         layers: Vec<Layer>,
-        /// Top cell to flatten. Default: the library's only top cell.
+        /// Top cell to index. Default: the library's only top cell.
         #[arg(long)]
         top: Option<String>,
         /// Show at most this many results.
@@ -130,7 +130,7 @@ enum Command {
         /// all netlist files together form one design.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Top cell to flatten in every layout. Default: each layout's only top cell.
+        /// Top cell to index in every layout. Default: each layout's only top cell.
         #[arg(long)]
         top: Option<String>,
         /// Top module of the netlist design. Default: its only top module.
@@ -395,7 +395,7 @@ fn report_hits(
             to_user(lo.y, units),
             to_user(hi.x, units),
             to_user(hi.y, units),
-            index.instance_path(hit.placement),
+            index.instance_path(&hit.placement),
         );
     }
     if hits.len() > limit {
@@ -423,7 +423,7 @@ fn json_hits(index: &LayoutIndex, region: Rect, layers: Option<&[Layer]>, limit:
                 "bbox": [lo.x, lo.y, hi.x, hi.y],
                 "text": text,
                 "cell": hit.cell,
-                "instance_path": index.instance_path(hit.placement),
+                "instance_path": index.instance_path(&hit.placement),
             })
         })
         .collect();

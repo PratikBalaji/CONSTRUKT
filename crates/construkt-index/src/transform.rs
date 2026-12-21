@@ -82,6 +82,62 @@ impl Affine {
         )
     }
 
+    /// The box, in exact (unrounded) coordinates, around the image of `b`.
+    ///
+    /// `b` is `[x0, y0, x1, y1]`. Because the map is affine, the image of a
+    /// box is a parallelogram whose corners are the images of the box's
+    /// corners, so their bounding box contains the whole image.
+    #[must_use]
+    pub fn map_box(&self, b: [f64; 4]) -> [f64; 4] {
+        let corners = [(b[0], b[1]), (b[2], b[1]), (b[0], b[3]), (b[2], b[3])];
+        let mut out = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for (x, y) in corners {
+            let px = self.m[0][0] * x + self.m[0][1] * y + self.t[0];
+            let py = self.m[1][0] * x + self.m[1][1] * y + self.t[1];
+            out = [
+                out[0].min(px),
+                out[1].min(py),
+                out[2].max(px),
+                out[3].max(py),
+            ];
+        }
+        out
+    }
+
+    /// The map that undoes this one, or `None` if this one squashes the
+    /// plane flat (magnification zero) or is not finite.
+    #[must_use]
+    pub fn inverse(&self) -> Option<Self> {
+        let [[a, b], [c, d]] = self.m;
+        let det = a * d - b * c;
+        if !det.is_normal() {
+            return None;
+        }
+        let matrix = [[d / det, -b / det], [-c / det, a / det]];
+        let shift = [
+            -(matrix[0][0] * self.t[0] + matrix[0][1] * self.t[1]),
+            -(matrix[1][0] * self.t[0] + matrix[1][1] * self.t[1]),
+        ];
+        let finite = matrix.iter().flatten().chain(&shift).all(|v| v.is_finite());
+        finite.then_some(Self {
+            m: matrix,
+            t: shift,
+        })
+    }
+
+    /// Returns `true` if the map keeps horizontal and vertical lines
+    /// horizontal or vertical (rotation by a multiple of 90°).
+    #[must_use]
+    pub fn is_manhattan(&self) -> bool {
+        let [[a, b], [c, d]] = self.m;
+        (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0)
+    }
+
     /// How much the map scales lengths (used for path widths).
     #[must_use]
     pub fn scale(&self) -> f64 {
@@ -155,6 +211,22 @@ mod tests {
         let a = Affine::placement(Point::new(0, 0), &t(0.0, false, 2.5));
         assert_eq!(a.apply(Point::new(4, -2)), Point::new(10, -5));
         assert!((a.scale() - 2.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn inverse_undoes_the_map() {
+        let a = Affine::placement(Point::new(7, -3), &t(30.0, true, 2.0));
+        let b = a.map_box([1.0, 2.0, 1.0, 2.0]);
+        let back = a.inverse().unwrap().map_box(b);
+        assert!((back[0] - 1.0).abs() < 1e-9 && (back[1] - 2.0).abs() < 1e-9);
+        let flat = Affine::placement(Point::new(0, 0), &t(0.0, false, 0.0));
+        assert!(flat.inverse().is_none());
+    }
+
+    #[test]
+    fn mapped_boxes_contain_rotated_corners() {
+        let a = Affine::placement(Point::new(0, 0), &t(90.0, false, 1.0));
+        assert_eq!(a.map_box([0.0, 0.0, 10.0, 2.0]), [-2.0, 0.0, 0.0, 10.0]);
     }
 
     #[test]

@@ -1,11 +1,14 @@
 //! A spatial index over chip layout geometry.
 //!
-//! [`LayoutIndex::build`] places every shape of a cell hierarchy in top-level
-//! coordinates and sorts it into an R-tree per layer. [`LayoutIndex::query`]
-//! then answers "which shapes on these layers touch this region?" quickly
-//! *and* exactly: the R-tree narrows the search by bounding box, and an exact
-//! integer geometry test removes boxes that overlap the region while the
-//! shape itself does not.
+//! [`LayoutIndex::build`] sorts each cell's own shapes into an R-tree per
+//! layer, and the cells it places into another R-tree, all in that cell's
+//! own coordinates. Nothing is copied per placement: a standard cell used a
+//! million times is stored once. [`LayoutIndex::query`] then answers "which
+//! shapes on these layers touch this region?" by walking down only the
+//! placements whose area overlaps the region, placing the few candidate
+//! shapes in top-level coordinates on the spot, and testing each one with
+//! exact integer geometry. The answers are the same, to the last unit, as
+//! flattening the whole design first.
 //!
 //! Every hit says where it came from (cell, element and instance path), so
 //! answers can cite the source.
@@ -32,16 +35,20 @@
 //! # Ok::<(), construkt_index::IndexError>(())
 //! ```
 
+mod build;
 mod geometry;
+mod shape;
 mod transform;
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::ops::ControlFlow;
+use std::sync::Arc;
 
 use construkt_core::{Layer, Point, Rect};
-use construkt_gds::{Element, Library, PathEnd, Units};
-use rstar::{RTree, RTreeObject, AABB};
+use construkt_gds::{Element, Library, Units};
 
+use build::{aabb, outward, to_f, Builder, CellData, ChildKind};
+use shape::{grow, place_shape, SLACK};
 pub use transform::Affine;
 
 /// Why an index could not be built.
@@ -59,7 +66,8 @@ pub enum IndexError {
     },
     /// A cell places itself, directly or through other cells.
     Cycle(Vec<String>),
-    /// The flattened design is larger than the configured [`BuildLimits`].
+    /// The design, counting every copy of every cell, is larger than the
+    /// configured [`BuildLimits`].
     LimitExceeded {
         /// Which limit was hit.
         limit: &'static str,
@@ -98,14 +106,16 @@ impl std::error::Error for IndexError {}
 /// Safety limits for [`LayoutIndex::build_with_limits`].
 ///
 /// A few hundred bytes of GDSII can describe billions of shapes (for example
-/// arrays of arrays of arrays). These limits make such files fail fast with
-/// [`IndexError::LimitExceeded`] instead of exhausting memory or time.
+/// arrays of arrays of arrays). The index stores each cell once, so building
+/// it stays cheap, but a query over such a design could still run for ever.
+/// These limits make such files fail fast with
+/// [`IndexError::LimitExceeded`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildLimits {
-    /// Most shapes the flattened design may contain.
-    pub max_shapes: usize,
-    /// Most cell placements (counting each array element).
-    pub max_placements: usize,
+    /// Most shapes the design may contain, counting every copy.
+    pub max_shapes: u64,
+    /// Most cell placements, counting every copy and each array element.
+    pub max_placements: u64,
     /// Deepest allowed nesting of cells.
     pub max_depth: usize,
     /// Largest absolute coordinate or wire width, in database units, after placement.
@@ -113,12 +123,13 @@ pub struct BuildLimits {
 }
 
 impl Default for BuildLimits {
-    /// Generous defaults: 20 million shapes, 5 million placements, 256 levels,
-    /// and coordinates within ±2^48 database units (about ±280 m at 1 nm).
+    /// Generous defaults, sized for full chips: 100 billion shapes, 10
+    /// billion placements, 256 levels, and coordinates within ±2^48
+    /// database units (about ±280 m at 1 nm).
     fn default() -> Self {
         Self {
-            max_shapes: 20_000_000,
-            max_placements: 5_000_000,
+            max_shapes: 100_000_000_000,
+            max_placements: 10_000_000_000,
             max_depth: 256,
             max_coordinate: 1 << 48,
         }
@@ -161,14 +172,15 @@ pub struct Shape {
     pub geometry: Geometry,
     /// Bounding box in top-level coordinates.
     pub bbox: Rect,
-    /// Which placement of which cell produced this shape.
-    pub placement: PlacementId,
     /// Index of the source element inside its cell.
     pub element: usize,
 }
 
 impl Shape {
-    fn intersects(&self, region: &Rect) -> bool {
+    /// Returns `true` if the shape itself (not just its bounding box)
+    /// touches `region`. This is the exact test behind every query.
+    #[must_use]
+    pub fn intersects(&self, region: &Rect) -> bool {
         if !self.bbox.intersects(region) {
             return false;
         }
@@ -192,60 +204,70 @@ impl Shape {
     }
 }
 
-/// Identifies one placement of a cell in the flattened hierarchy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PlacementId(usize);
+/// Identifies one placement of a cell: the chain of placements from the
+/// top cell down to it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlacementId(Arc<Step>);
 
-#[derive(Debug, Clone)]
-struct Placement {
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Step {
     cell: usize,
     parent: Option<PlacementId>,
     /// The element in the parent cell that created this placement, and the array position if any.
     via: Option<(usize, Option<(u16, u16)>)>,
 }
 
-/// A query result.
-#[derive(Debug, Clone, Copy)]
-pub struct Hit<'a> {
-    /// The shape.
-    pub shape: &'a Shape,
-    /// Name of the cell that defines the shape.
-    pub cell: &'a str,
-    /// Id of the placement, for [`LayoutIndex::instance_path`].
-    pub placement: PlacementId,
-}
+impl PlacementId {
+    fn root(cell: usize) -> Self {
+        Self(Arc::new(Step {
+            cell,
+            parent: None,
+            via: None,
+        }))
+    }
 
-#[derive(Debug, Clone, Copy)]
-struct Entry {
-    envelope: AABB<[i64; 2]>,
-    shape: usize,
-}
-
-impl RTreeObject for Entry {
-    type Envelope = AABB<[i64; 2]>;
-
-    fn envelope(&self) -> Self::Envelope {
-        self.envelope
+    fn child(&self, cell: usize, element: usize, position: Option<(u16, u16)>) -> Self {
+        Self(Arc::new(Step {
+            cell,
+            parent: Some(self.clone()),
+            via: Some((element, position)),
+        }))
     }
 }
 
-fn aabb(r: &Rect) -> AABB<[i64; 2]> {
-    AABB::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y])
+/// A query result.
+#[derive(Debug, Clone)]
+pub struct Hit<'a> {
+    /// The shape, placed in top-level coordinates.
+    pub shape: Shape,
+    /// Name of the cell that defines the shape.
+    pub cell: &'a str,
+    /// Which placement of that cell, for [`LayoutIndex::instance_path`].
+    pub placement: PlacementId,
 }
 
-/// A spatial index over a flattened cell hierarchy.
+/// A spatial index over a cell hierarchy.
 #[derive(Debug)]
 pub struct LayoutIndex {
-    cells: Vec<String>,
-    placements: Vec<Placement>,
-    shapes: Vec<Shape>,
-    trees: BTreeMap<Layer, RTree<Entry>>,
+    /// Per library cell; `None` for cells the top cell does not use.
+    cells: Vec<Option<CellData>>,
+    root: usize,
+    max_coordinate: i64,
     units: Units,
     top: String,
 }
 
+/// Where a search currently is: a placement and its map to the top cell.
+struct At<'p> {
+    cell: usize,
+    to_world: Affine,
+    id: &'p PlacementId,
+}
+
+type Visitor<'v, 'a> = dyn FnMut(Hit<'a>) -> ControlFlow<()> + 'v;
+
 impl LayoutIndex {
-    /// Flattens `top` and everything it places, and indexes every shape.
+    /// Indexes `top` and everything it places.
     ///
     /// Labels are indexed too, on their own layers, because they usually name
     /// pins and nets.
@@ -270,46 +292,45 @@ impl LayoutIndex {
         top: &str,
         limits: BuildLimits,
     ) -> Result<Self, IndexError> {
-        let by_name: HashMap<&str, usize> = library
-            .cells
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.name.as_str(), i))
-            .collect();
-        let root = *by_name
-            .get(top)
+        let mut builder = Builder::new(library, limits);
+        let root = builder
+            .find(top)
             .ok_or_else(|| IndexError::UnknownCell(top.to_owned()))?;
-
-        let mut builder = Builder {
-            library,
-            by_name,
-            placements: Vec::new(),
-            shapes: Vec::new(),
-            stack: Vec::new(),
-            limits,
-        };
-        builder.place(root, None, None, Affine::IDENTITY)?;
-
-        let mut per_layer: BTreeMap<Layer, Vec<Entry>> = BTreeMap::new();
-        for (i, shape) in builder.shapes.iter().enumerate() {
-            per_layer.entry(shape.layer).or_default().push(Entry {
-                envelope: aabb(&shape.bbox),
-                shape: i,
-            });
-        }
-        let trees = per_layer
-            .into_iter()
-            .map(|(layer, entries)| (layer, RTree::bulk_load(entries)))
-            .collect();
-
-        Ok(Self {
-            cells: library.cells.iter().map(|c| c.name.clone()).collect(),
-            placements: builder.placements,
-            shapes: builder.shapes,
-            trees,
+        builder.visit(root, 0)?;
+        let index = Self {
+            cells: builder.cells,
+            root,
+            max_coordinate: limits.max_coordinate,
             units: library.units,
             top: top.to_owned(),
-        })
+        };
+        let data = index.cell(root);
+        if data.placements > limits.max_placements {
+            return Err(build::exceeded("placement", limits.max_placements));
+        }
+        if data
+            .counts
+            .values()
+            .fold(0_u64, |a, n| a.saturating_add(*n))
+            > limits.max_shapes
+        {
+            return Err(build::exceeded("shape", limits.max_shapes));
+        }
+        let at = At {
+            cell: root,
+            to_world: Affine::IDENTITY,
+            id: &PlacementId::root(root),
+        };
+        if let Some(cell) = index.out_of_range(&at) {
+            return Err(IndexError::CoordinateOutOfRange { cell });
+        }
+        Ok(index)
+    }
+
+    fn cell(&self, i: usize) -> &CellData {
+        self.cells[i]
+            .as_ref()
+            .expect("only built cells are reachable")
     }
 
     /// Shapes on the given layers (all layers if `None`) that touch `region`.
@@ -318,32 +339,249 @@ impl LayoutIndex {
     /// and then by position for stable output.
     #[must_use]
     pub fn query(&self, region: Rect, layers: Option<&[Layer]>) -> Vec<Hit<'_>> {
-        let envelope = aabb(&region);
-        let mut hits: Vec<Hit<'_>> = self
-            .trees
-            .iter()
-            .filter(|(layer, _)| layers.is_none_or(|ls| ls.contains(layer)))
-            .flat_map(|(_, tree)| tree.locate_in_envelope_intersecting(envelope))
-            .map(|entry| &self.shapes[entry.shape])
-            .filter(|shape| shape.intersects(&region))
-            .map(|shape| self.hit(shape))
-            .collect();
+        let mut hits = Vec::new();
+        self.query_each(region, layers, |hit| {
+            hits.push(hit);
+            ControlFlow::Continue(())
+        });
         hits.sort_by_key(|h| (h.shape.layer, h.shape.bbox.min().x, h.shape.bbox.min().y));
         hits
     }
 
-    /// Every indexed shape, in the order it was placed.
-    pub fn iter(&self) -> impl Iterator<Item = Hit<'_>> + '_ {
-        self.shapes.iter().map(|shape| self.hit(shape))
+    /// Calls `found` for each shape that [`LayoutIndex::query`] would
+    /// return, in no particular order, until it returns
+    /// [`ControlFlow::Break`]. Use it to stop early on huge results.
+    ///
+    /// Returns `false` if `found` stopped the search.
+    pub fn query_each<'a>(
+        &'a self,
+        region: Rect,
+        layers: Option<&[Layer]>,
+        mut found: impl FnMut(Hit<'a>) -> ControlFlow<()>,
+    ) -> bool {
+        let id = PlacementId::root(self.root);
+        let at = At {
+            cell: self.root,
+            to_world: Affine::IDENTITY,
+            id: &id,
+        };
+        self.search(&at, region, layers, &mut found).is_continue()
     }
 
-    fn hit<'a>(&'a self, shape: &'a Shape) -> Hit<'a> {
-        let placement = &self.placements[shape.placement.0];
-        Hit {
-            shape,
-            cell: &self.cells[placement.cell],
-            placement: shape.placement,
+    fn search<'a>(
+        &'a self,
+        at: &At<'_>,
+        region: Rect,
+        layers: Option<&[Layer]>,
+        found: &mut Visitor<'_, 'a>,
+    ) -> ControlFlow<()> {
+        let data = self.cell(at.cell);
+        if layers.is_some_and(|ls| !ls.iter().any(|l| data.counts.contains_key(l))) {
+            return ControlFlow::Continue(());
         }
+        // The region in this cell's own coordinates, grown so that rounding
+        // and unscaled wire widths cannot hide a shape that touches it.
+        let grown = grow(region, SLACK.saturating_add(data.absolute_width));
+        let mut local = at.to_world.inverse().map_or_else(
+            || {
+                Rect::new(
+                    Point::new(i64::MIN, i64::MIN),
+                    Point::new(i64::MAX, i64::MAX),
+                )
+            },
+            |inverse| outward(inverse.map_box(to_f(&grown))),
+        );
+        // A wire's exact test uses a box around each slanted segment, square
+        // to the top cell. When this cell is tilted (say by 45°), that box
+        // pokes out of the wire's reach as seen from here, by at most the
+        // reach's own size. Growing the region by the largest such size
+        // keeps every candidate.
+        if !at.to_world.is_manhattan() {
+            local = grow(local, build::ceil(data.wire_span) + 1);
+        }
+        let envelope = aabb(&local);
+
+        for (layer, tree) in &data.trees {
+            if layers.is_some_and(|ls| !ls.contains(layer)) {
+                continue;
+            }
+            for entry in tree.locate_in_envelope_intersecting(envelope) {
+                let (index, element) = &data.shapes[entry.index];
+                let Some(shape) = place_shape(element, &at.to_world, *index, self.max_coordinate)
+                else {
+                    continue;
+                };
+                if shape.intersects(&region) {
+                    found(Hit {
+                        shape,
+                        cell: &data.name,
+                        placement: at.id.clone(),
+                    })?;
+                }
+            }
+        }
+
+        for entry in data.child_tree.locate_in_envelope_intersecting(envelope) {
+            let child = &data.children[entry.index];
+            for_each_copy(&child.kind, &local, |c, r| {
+                let id = at
+                    .id
+                    .child(child.cell, child.element, position(&child.kind, c, r));
+                let next = At {
+                    cell: child.cell,
+                    to_world: at.to_world.compose(&child.kind.instance(c, r)),
+                    id: &id,
+                };
+                self.search(&next, region, layers, found)
+            })?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Calls `found` for every label whose text satisfies `matches`, in the
+    /// order a walk of the design meets them, until it returns
+    /// [`ControlFlow::Break`]. Only parts of the design that hold a
+    /// matching label are visited.
+    pub fn find_labels<'a>(
+        &'a self,
+        matches: impl Fn(&str) -> bool,
+        mut found: impl FnMut(Hit<'a>) -> ControlFlow<()>,
+    ) {
+        let mut relevant = vec![None; self.cells.len()];
+        if !self.holds_label(self.root, &matches, &mut relevant) {
+            return;
+        }
+        let id = PlacementId::root(self.root);
+        let at = At {
+            cell: self.root,
+            to_world: Affine::IDENTITY,
+            id: &id,
+        };
+        let _ = self.labels_below(&at, &matches, &relevant, &mut found);
+    }
+
+    /// Does `cell` or anything it places hold a matching label? Memoized.
+    fn holds_label(
+        &self,
+        cell: usize,
+        matches: &impl Fn(&str) -> bool,
+        relevant: &mut Vec<Option<bool>>,
+    ) -> bool {
+        if let Some(known) = relevant[cell] {
+            return known;
+        }
+        let data = self.cell(cell);
+        let mut holds = data.labels > 0
+            && data
+                .shapes
+                .iter()
+                .any(|(_, e)| matches!(e, Element::Text(t) if matches(&t.text)));
+        for child in &data.children {
+            if self.cell(child.cell).labels > 0 {
+                holds |= self.holds_label(child.cell, matches, relevant);
+            }
+        }
+        relevant[cell] = Some(holds);
+        holds
+    }
+
+    fn labels_below<'a>(
+        &'a self,
+        at: &At<'_>,
+        matches: &impl Fn(&str) -> bool,
+        relevant: &[Option<bool>],
+        found: &mut Visitor<'_, 'a>,
+    ) -> ControlFlow<()> {
+        let data = self.cell(at.cell);
+        // Own labels and children, in element order, as the file lists them.
+        let mut children = data.children.iter().peekable();
+        let mut shapes = data.shapes.iter().peekable();
+        loop {
+            let next_shape = shapes.peek().map(|(i, _)| *i);
+            let next_child = children.peek().map(|c| c.element);
+            match (next_shape, next_child) {
+                (None, None) => return ControlFlow::Continue(()),
+                (Some(s), c) if c.is_none_or(|c| s < c) => {
+                    let (index, element) = shapes.next().expect("peeked");
+                    if !matches!(element, Element::Text(t) if matches(&t.text)) {
+                        continue;
+                    }
+                    if let Some(shape) =
+                        place_shape(element, &at.to_world, *index, self.max_coordinate)
+                    {
+                        found(Hit {
+                            shape,
+                            cell: &data.name,
+                            placement: at.id.clone(),
+                        })?;
+                    }
+                }
+                _ => {
+                    let child = children.next().expect("peeked");
+                    if relevant[child.cell] != Some(true) {
+                        continue;
+                    }
+                    let everywhere = Rect::new(
+                        Point::new(i64::MIN, i64::MIN),
+                        Point::new(i64::MAX, i64::MAX),
+                    );
+                    for_each_copy(&child.kind, &everywhere, |c, r| {
+                        let id =
+                            at.id
+                                .child(child.cell, child.element, position(&child.kind, c, r));
+                        let next = At {
+                            cell: child.cell,
+                            to_world: at.to_world.compose(&child.kind.instance(c, r)),
+                            id: &id,
+                        };
+                        self.labels_below(&next, matches, relevant, found)
+                    })?;
+                }
+            }
+        }
+    }
+
+    /// The first cell holding a shape that lands outside the coordinate
+    /// range, looking only where the conservative boxes say it might.
+    fn out_of_range(&self, at: &At<'_>) -> Option<String> {
+        let data = self.cell(at.cell);
+        let limit = build::to_f64(self.max_coordinate);
+        let fits = |b: [f64; 4]| b.iter().all(|v| v.abs() <= limit);
+        let reach_fits = data.reach.is_none_or(|r| fits(at.to_world.map_box(r)));
+        let widths_fit = data.scaled_width * at.to_world.scale() <= limit
+            && data.absolute_width <= self.max_coordinate;
+        if reach_fits && widths_fit {
+            return None;
+        }
+        for (index, element) in &data.shapes {
+            if place_shape(element, &at.to_world, *index, self.max_coordinate).is_none() {
+                return Some(data.name.clone());
+            }
+        }
+        let everywhere = Rect::new(
+            Point::new(i64::MIN, i64::MIN),
+            Point::new(i64::MAX, i64::MAX),
+        );
+        let mut culprit = None;
+        for child in &data.children {
+            let _ = for_each_copy(&child.kind, &everywhere, |c, r| {
+                let next = At {
+                    cell: child.cell,
+                    to_world: at.to_world.compose(&child.kind.instance(c, r)),
+                    id: at.id,
+                };
+                culprit = self.out_of_range(&next);
+                if culprit.is_some() {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            });
+            if culprit.is_some() {
+                break;
+            }
+        }
+        culprit
     }
 
     /// A readable path from the top cell to a placement, e.g. `TOP/INV#e1[2,0]`.
@@ -351,49 +589,64 @@ impl LayoutIndex {
     /// Each step is the placed cell's name, the index of the reference element
     /// in its parent (`#e1`), and for arrays the column and row.
     #[must_use]
-    pub fn instance_path(&self, id: PlacementId) -> String {
+    pub fn instance_path(&self, id: &PlacementId) -> String {
         let mut steps = Vec::new();
         let mut current = Some(id);
-        while let Some(PlacementId(i)) = current {
-            let p = &self.placements[i];
-            let name = &self.cells[p.cell];
-            steps.push(match p.via {
+        while let Some(PlacementId(step)) = current {
+            let name = &self.cell(step.cell).name;
+            steps.push(match step.via {
                 None => name.clone(),
                 Some((element, None)) => format!("{name}#e{element}"),
                 Some((element, Some((c, r)))) => format!("{name}#e{element}[{c},{r}]"),
             });
-            current = p.parent;
+            current = step.parent.as_ref();
         }
         steps.reverse();
         steps.join("/")
     }
 
-    /// Number of shapes on each layer.
-    pub fn layers(&self) -> impl Iterator<Item = (Layer, usize)> + '_ {
-        self.trees.iter().map(|(l, t)| (*l, t.size()))
+    /// Number of shapes on each layer, labels included, counting every copy.
+    pub fn layers(&self) -> impl Iterator<Item = (Layer, u64)> + '_ {
+        self.cell(self.root).counts.iter().map(|(l, n)| (*l, *n))
     }
 
-    /// Total number of indexed shapes.
+    /// Total number of shapes, labels included, counting every copy.
     #[must_use]
-    pub fn len(&self) -> usize {
-        self.shapes.len()
+    pub fn len(&self) -> u64 {
+        self.layers().fold(0, |a, (_, n)| a.saturating_add(n))
     }
 
-    /// Returns `true` if nothing was indexed.
+    /// Number of labels, counting every copy.
+    #[must_use]
+    pub fn label_count(&self) -> u64 {
+        self.cell(self.root).labels
+    }
+
+    /// Number of distinct cells the top cell uses, itself included.
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.cells.iter().flatten().count()
+    }
+
+    /// Returns `true` if the design holds no shapes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.shapes.is_empty()
+        self.len() == 0
     }
 
     /// Bounding box of everything indexed.
+    ///
+    /// Exact when every placement is at a multiple of 90° without
+    /// magnification, as in almost all designs. Otherwise it may be a few
+    /// units larger than the shapes themselves.
     #[must_use]
     pub fn bounds(&self) -> Option<Rect> {
-        let corners: Vec<Point> = self
-            .shapes
-            .iter()
-            .flat_map(|s| [s.bbox.min(), s.bbox.max()])
-            .collect();
-        Rect::bounding(&corners)
+        self.cell(self.root).bbox.map(|b| {
+            Rect::new(
+                Point::new(build::floor(b[0]), build::floor(b[1])),
+                Point::new(build::ceil(b[2]), build::ceil(b[3])),
+            )
+        })
     }
 
     /// Units of the source library.
@@ -409,332 +662,76 @@ impl LayoutIndex {
     }
 }
 
-struct Builder<'a> {
-    library: &'a Library,
-    by_name: HashMap<&'a str, usize>,
-    placements: Vec<Placement>,
-    shapes: Vec<Shape>,
-    /// Cells currently being expanded, to detect loops.
-    stack: Vec<usize>,
-    limits: BuildLimits,
+/// The array position to record in an instance path.
+fn position(kind: &ChildKind, c: u16, r: u16) -> Option<(u16, u16)> {
+    matches!(kind, ChildKind::Array { .. }).then_some((c, r))
 }
 
-fn exceeded(limit: &'static str, max: usize) -> IndexError {
-    IndexError::LimitExceeded {
-        limit,
-        max: u64::try_from(max).unwrap_or(u64::MAX),
-    }
-}
-
-impl Builder<'_> {
-    fn place(
-        &mut self,
-        cell: usize,
-        parent: Option<PlacementId>,
-        via: Option<(usize, Option<(u16, u16)>)>,
-        to_world: Affine,
-    ) -> Result<(), IndexError> {
-        if let Some(start) = self.stack.iter().position(|&c| c == cell) {
-            let mut path: Vec<String> = self.stack[start..]
-                .iter()
-                .map(|&c| self.library.cells[c].name.clone())
-                .collect();
-            path.push(self.library.cells[cell].name.clone());
-            return Err(IndexError::Cycle(path));
-        }
-        if self.stack.len() >= self.limits.max_depth {
-            return Err(exceeded("nesting depth", self.limits.max_depth));
-        }
-        if self.placements.len() >= self.limits.max_placements {
-            return Err(exceeded("placement", self.limits.max_placements));
-        }
-        self.stack.push(cell);
-
-        let id = PlacementId(self.placements.len());
-        self.placements.push(Placement { cell, parent, via });
-
-        let library = self.library;
-        let source = &library.cells[cell];
-        for (index, element) in source.elements.iter().enumerate() {
-            match element {
-                Element::Ref(r) => {
-                    let child = self.lookup(&source.name, &r.cell)?;
-                    let local = Affine::placement(r.origin, &r.transform);
-                    self.place(
-                        child,
-                        Some(id),
-                        Some((index, None)),
-                        to_world.compose(&local),
-                    )?;
-                }
-                Element::Array(a) => {
-                    let child = self.lookup(&source.name, &a.cell)?;
-                    // Refuse oversized arrays before expanding them.
-                    let count = usize::from(a.columns) * usize::from(a.rows);
-                    if self.placements.len() + count > self.limits.max_placements {
-                        return Err(exceeded("placement", self.limits.max_placements));
-                    }
-                    let (col, row) = (a.column_pitch(), a.row_pitch());
-                    for c in 0..a.columns {
-                        for r in 0..a.rows {
-                            let (ci, ri) = (i64::from(c), i64::from(r));
-                            let shift = Affine::translation(
-                                ci * col.x + ri * row.x,
-                                ci * col.y + ri * row.y,
-                            );
-                            let local = shift.compose(&Affine::placement(a.origin, &a.transform));
-                            self.place(
-                                child,
-                                Some(id),
-                                Some((index, Some((c, r)))),
-                                to_world.compose(&local),
-                            )?;
-                        }
-                    }
-                }
-                shape => {
-                    if self.shapes.len() >= self.limits.max_shapes {
-                        return Err(exceeded("shape", self.limits.max_shapes));
-                    }
-                    let placed =
-                        place_shape(shape, &to_world, id, index, self.limits.max_coordinate)
-                            .ok_or_else(|| IndexError::CoordinateOutOfRange {
-                                cell: source.name.clone(),
-                            })?;
-                    self.shapes.push(placed);
-                }
-            }
-        }
-
-        self.stack.pop();
-        Ok(())
-    }
-
-    fn lookup(&self, parent: &str, name: &str) -> Result<usize, IndexError> {
-        self.by_name
-            .get(name)
-            .copied()
-            .ok_or_else(|| IndexError::MissingReference {
-                parent: parent.to_owned(),
-                missing: name.to_owned(),
-            })
-    }
-}
-
-/// Places one shape in world coordinates. Returns `None` if any coordinate
-/// or width would exceed `max_coordinate`, which also keeps all later integer
-/// arithmetic far from overflow.
-fn place_shape(
-    element: &Element,
-    to_world: &Affine,
-    placement: PlacementId,
-    index: usize,
-    max_coordinate: i64,
-) -> Option<Shape> {
-    // `unsigned_abs` cannot overflow, unlike `abs` on `i64::MIN`, which a
-    // huge magnification can produce when a coordinate saturates.
-    let limit = max_coordinate.unsigned_abs();
-    let in_range = |p: &Point| p.x.unsigned_abs() <= limit && p.y.unsigned_abs() <= limit;
-    let (layer, geometry) = match element {
-        Element::Boundary(b) => (
-            b.layer,
-            Geometry::Polygon(b.points.iter().map(|&p| to_world.apply(p)).collect()),
-        ),
-        Element::Box(b) => {
-            let (lo, hi) = (b.rect.min(), b.rect.max());
-            let corners = [lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)];
-            (
-                b.layer,
-                Geometry::Polygon(corners.iter().map(|&p| to_world.apply(p)).collect()),
-            )
-        }
-        Element::Path(p) => {
-            let points: Vec<Point> = p.points.iter().map(|&q| to_world.apply(q)).collect();
-            let width = scaled_width(p.width, to_world);
-            let end = scaled_end(p.end, to_world);
-            let ends_fit = match end {
-                WireEnd::Extend(begin, end) => {
-                    begin.unsigned_abs() <= limit && end.unsigned_abs() <= limit
-                }
-                WireEnd::Flush | WireEnd::Round | WireEnd::HalfWidth => true,
-            };
-            if width > max_coordinate || !ends_fit || !points.iter().all(in_range) {
-                return None;
-            }
-            let segments = wire_segments(&points, width, end);
-            (
-                p.layer,
-                Geometry::Wire {
-                    points,
-                    width,
-                    segments,
-                    round_ends: end == WireEnd::Round,
-                },
-            )
-        }
-        Element::Text(t) => (
-            t.layer,
-            Geometry::Label {
-                position: to_world.apply(t.position),
-                text: t.text.clone(),
-            },
-        ),
-        Element::Ref(_) | Element::Array(_) => return None,
-    };
-    let fits = match &geometry {
-        Geometry::Polygon(points) => points.iter().all(in_range),
-        Geometry::Wire { .. } => true,
-        Geometry::Label { position, .. } => in_range(position),
-    };
-    if !fits {
-        return None;
-    }
-    let bbox = match &geometry {
-        Geometry::Polygon(points) => Rect::bounding(points)?,
-        Geometry::Wire {
-            points,
-            width,
-            segments,
-            round_ends,
-        } => {
-            let mut corners: Vec<Point> =
-                segments.iter().flat_map(|s| [s.min(), s.max()]).collect();
-            if *round_ends {
-                // The caps' boxes. Rounding the radius down loses nothing,
-                // for the same reason as in `wire_segments`.
-                let caps = [points.first(), points.last()].into_iter().flatten();
-                corners.extend(caps.flat_map(|&c| {
-                    let cap = Rect::new(c, c).expand(width / 2);
-                    [cap.min(), cap.max()]
-                }));
-            }
-            Rect::bounding(&corners)?
-        }
-        Geometry::Label { position, .. } => Rect::new(*position, *position),
-    };
-    Some(Shape {
-        layer,
-        geometry,
-        bbox,
-        placement,
-        element: index,
-    })
-}
-
-/// Width in world units. A negative GDSII width is absolute and is not scaled.
-fn scaled_width(width: i32, to_world: &Affine) -> i64 {
-    let w = i64::from(width);
-    if w < 0 {
-        return -w;
-    }
-    scaled_length(w, to_world)
-}
-
-/// A length in world units. Lengths come from 32-bit values; a huge
-/// magnification saturates the result, which the range checks then reject.
-fn scaled_length(length: i64, to_world: &Affine) -> i64 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let scaled = (length as f64 * to_world.scale()).round() as i64;
-    scaled
-}
-
-/// How a wire ends, in world units.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WireEnd {
-    /// Ends exactly at the first and last point.
-    Flush,
-    /// Ends in a half disk (handled outside the segment rectangles).
-    Round,
-    /// Extends past the first and last point by half the width.
-    HalfWidth,
-    /// Extends past the first and last point by these lengths.
-    Extend(i64, i64),
-}
-
-/// The end style with any custom extensions scaled like the width, so a
-/// magnified cell's wires keep their shape.
-fn scaled_end(end: PathEnd, to_world: &Affine) -> WireEnd {
-    match end {
-        PathEnd::Flush => WireEnd::Flush,
-        PathEnd::Round => WireEnd::Round,
-        PathEnd::HalfWidth => WireEnd::HalfWidth,
-        PathEnd::Custom { begin, end } => WireEnd::Extend(
-            scaled_length(i64::from(begin), to_world),
-            scaled_length(i64::from(end), to_world),
-        ),
-    }
-}
-
-/// The rectangles a wire covers.
+/// Calls `each` for every copy that a placement element makes whose reach
+/// may touch `local` (a region in the parent's coordinates).
 ///
-/// Horizontal and vertical segments are exact: each is widened by half the
-/// width on both sides and extended at corners (GDSII joins are square) and at
-/// the ends according to the end style. Round ends stop flush here; their
-/// half disks are tested separately. Diagonal segments use a conservative
-/// box widened by half the width.
-///
-/// For an odd width the true edge lies half a unit beyond `width / 2`. Query
-/// regions have integer corners and touching counts as a hit, so a region
-/// reaches the true edge exactly when it reaches the rounded-down one: the
-/// rectangles answer queries exactly without half units.
-fn wire_segments(points: &[Point], width: i64, end: WireEnd) -> Vec<Rect> {
-    let half = width / 2;
-    let (begin_ext, end_ext) = match end {
-        WireEnd::Flush | WireEnd::Round => (0, 0),
-        WireEnd::HalfWidth => (half, half),
-        WireEnd::Extend(begin, end) => (begin, end),
+/// For the usual grids, whose steps run along x and y, only the columns and
+/// rows that can touch the region are visited. Other grids check each copy.
+fn for_each_copy(
+    kind: &ChildKind,
+    local: &Rect,
+    mut each: impl FnMut(u16, u16) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let ChildKind::Array {
+        columns,
+        rows,
+        column,
+        row,
+        first,
+        ..
+    } = kind
+    else {
+        return each(0, 0);
     };
-    let last = points.len().saturating_sub(2);
-    points
-        .windows(2)
-        .enumerate()
-        .map(|(i, w)| {
-            let (a, b) = (w[0], w[1]);
-            let ext_a = if i == 0 { begin_ext } else { half };
-            let ext_b = if i == last { end_ext } else { half };
-            if a.y == b.y {
-                let (lo, hi, ext_lo, ext_hi) = if a.x <= b.x {
-                    (a.x, b.x, ext_a, ext_b)
-                } else {
-                    (b.x, a.x, ext_b, ext_a)
-                };
-                Rect::new(
-                    Point::new(lo - ext_lo, a.y - half),
-                    Point::new(hi + ext_hi, a.y + half),
-                )
-            } else if a.x == b.x {
-                let (lo, hi, ext_lo, ext_hi) = if a.y <= b.y {
-                    (a.y, b.y, ext_a, ext_b)
-                } else {
-                    (b.y, a.y, ext_b, ext_a)
-                };
-                Rect::new(
-                    Point::new(a.x - half, lo - ext_lo),
-                    Point::new(a.x + half, hi + ext_hi),
-                )
-            } else {
-                Rect::new(a, b).expand(half.max(ext_a).max(ext_b))
-            }
-        })
-        .collect()
+    let region = to_f(local);
+    let (cols, rws) = if column.y == 0 && row.x == 0 {
+        (
+            steps(first[0], first[2], column.x, *columns, region[0], region[2]),
+            steps(first[1], first[3], row.y, *rows, region[1], region[3]),
+        )
+    } else if column.x == 0 && row.y == 0 {
+        (
+            steps(first[1], first[3], column.y, *columns, region[1], region[3]),
+            steps(first[0], first[2], row.x, *rows, region[0], region[2]),
+        )
+    } else {
+        (0..*columns, 0..*rows)
+    };
+    for c in cols {
+        for r in rws.clone() {
+            each(c, r)?;
+        }
+    }
+    ControlFlow::Continue(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flush_wire_ends_at_its_points_and_fills_corners() {
-        let p = |x, y| Point::new(x, y);
-        let segs = wire_segments(&[p(0, 0), p(100, 0), p(100, 50)], 10, WireEnd::Flush);
-        assert_eq!(segs[0], Rect::new(p(0, -5), p(105, 5)));
-        assert_eq!(segs[1], Rect::new(p(95, -5), p(105, 50)));
+/// The steps `k` in `0..n` for which `[lo, hi]` moved by `k * pitch`
+/// overlaps `[a, b]`, widened by one step on each side for rounding.
+fn steps(lo: f64, hi: f64, pitch: i64, n: u16, a: f64, b: f64) -> std::ops::Range<u16> {
+    if n == 0 {
+        return 0..0;
     }
-
-    #[test]
-    fn half_width_ends_extend() {
-        let p = |x, y| Point::new(x, y);
-        let segs = wire_segments(&[p(0, 0), p(0, 100)], 20, WireEnd::HalfWidth);
-        assert_eq!(segs[0], Rect::new(p(-10, -10), p(10, 110)));
+    if pitch == 0 {
+        return if hi >= a && lo <= b { 0..n } else { 0..0 };
     }
+    let p = build::to_f64(pitch);
+    let (k0, k1) = if p > 0.0 {
+        ((a - hi) / p, (b - lo) / p)
+    } else {
+        ((b - lo) / p, (a - hi) / p)
+    };
+    let last = f64::from(n - 1);
+    let (k0, k1) = ((k0.ceil() - 1.0).max(0.0), (k1.floor() + 1.0).min(last));
+    if k0 > k1 {
+        return 0..0;
+    }
+    // Both lie in 0..n, so the conversions are exact.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let range = (k0 as u16)..(k1 as u16 + 1);
+    range
 }
