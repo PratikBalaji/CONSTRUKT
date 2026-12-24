@@ -58,6 +58,7 @@ For example:
 - "What drives the net `n42`, and what else is on it?"
 - "How is `u_alu/_123_` connected to `u_regs/_77_`?"
 - "Which metal does `wb_clk_i` run through, and does it reach every pin it should?"
+- "Which cells like `buf_12` sit in this corner of the chip and connect to `io_out[3]`?"
 - "Which other cells are built like `nand2_1`?" or "Is there anything called roughly `clk gate`?"
 
 The agent picks the right tools itself and cites instance paths such as `TOP/INV#e1[3,1]`, so you can check every answer in KLayout or your own tools.
@@ -80,6 +81,7 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `compare_layout_netlist` | `layout`, optional `limit` | For every cell type, instances in the netlist vs. copies in the layout (disagreements first), and how many top-cell labels name nets |
 | `locate_net` | `layout`, `net`, optional `limit` | Where a net's labels sit in the layout, with positions and instance paths |
 | `trace_metal` | `layout`, and either `net` or `x`, `y`, `layer`; optional `stack`, `limit` | Every metal and via shape connected to that net or point, the cell pins it reaches, and, with a netlist, whether those are the right pins (reveals opens and shorts) |
+| `search_design` | `layout`, and any of `region`, `net` and one of `like_cell`, `like_instance`, `name`; optional `stack`, `limit` | Placed cells that satisfy the region and net exactly, ranked by likeness, each with its position, score and, if known, netlist instance |
 | `similar_cells` | `layout`, `cell`, optional `limit` | Layout cells with the most similar layer mix, shape count and pin labels, each with a score from 0 to 1 and a score per aspect |
 | `similar_modules` | `module`, optional `limit` | Netlist modules built from the same kinds of parts, wired the same way |
 | `similar_instances` | `instance`, optional `limit`, `max_fanout` | Instances of the same kind of cell with the same kinds of neighbors |
@@ -88,7 +90,9 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 
 `query_region` and `find_labels` report a `total` and stop counting at 100,000 matches, so a question about a whole chip answers quickly. When that happens, `complete` is `false`: ask about a smaller region or fewer layers. `trace_metal` does the same after 100,000 shapes, which happens on the power nets of large chips.
 
-All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
+All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools and `search_design`). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
+
+The first `search_design` call with a netlist and a layer stack also works out which placed cell is which netlist instance. That takes under a second on the Caravel example and longer on bigger chips. Later calls reuse the result.
 
 ## Safety
 

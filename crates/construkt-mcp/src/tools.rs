@@ -16,6 +16,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 
 use construkt_xref::Stack;
 
+use crate::search_tools::LinkCache;
 use crate::{Design, Layout};
 
 /// Hard cap on items returned by any tool, whatever the agent asks for.
@@ -45,6 +46,7 @@ description. With both a layout and a netlist loaded, \
 compare_layout_netlist checks that they describe the same design and \
 locate_net finds where a net is labeled in the layout. trace_metal follows a \
 net from there through metal and vias, to every shape and cell pin on it. \
+search_design combines likeness, location and wiring in one question. \
 Cite paths, net names and coordinates in answers so engineers can verify \
 them.";
 
@@ -55,6 +57,7 @@ pub struct Server {
     pub(crate) layouts: Arc<BTreeMap<String, Layout>>,
     pub(crate) design: Option<Arc<Design>>,
     pub(crate) stack: Option<Arc<Stack>>,
+    pub(crate) links: Arc<LinkCache>,
     #[cfg(feature = "text-model")]
     pub(crate) meaning: Option<Arc<crate::meaning_tools::Meaning>>,
     tool_router: ToolRouter<Self>,
@@ -259,12 +262,14 @@ impl Server {
             layouts,
             design,
             stack: stack.map(Arc::new),
+            links: Arc::default(),
             #[cfg(feature = "text-model")]
             meaning: None,
             tool_router: Self::layout_router()
                 + Self::netlist_router()
                 + Self::similarity_router()
-                + Self::xref_router(),
+                + Self::xref_router()
+                + Self::search_router(),
         }
     }
 
@@ -494,10 +499,7 @@ impl Server {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        let region = Rect::new(
-            Point::new(to_db(p.x0, units), to_db(p.y0, units)),
-            Point::new(to_db(p.x1, units), to_db(p.y1, units)),
-        );
+        let region = to_db_rect([p.x0, p.y0, p.x1, p.y1], units);
         let mut hits = Vec::new();
         let complete = layout.index.query_each(region, layers.as_deref(), |hit| {
             hits.push(hit);
@@ -618,6 +620,13 @@ pub(crate) fn to_user(value: i64, units: Units) -> f64 {
     };
     let scale = 10f64.powf(decimals);
     (value as f64 * step * scale).round() / scale
+}
+
+pub(crate) fn to_db_rect([x0, y0, x1, y1]: [f64; 4], units: Units) -> Rect {
+    Rect::new(
+        Point::new(to_db(x0, units), to_db(y0, units)),
+        Point::new(to_db(x1, units), to_db(y1, units)),
+    )
 }
 
 pub(crate) fn to_user_rect(r: &Rect, units: Units) -> [f64; 4] {

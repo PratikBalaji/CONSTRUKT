@@ -352,7 +352,7 @@ impl<'a> Builder<'a> {
 /// widest absolute width plus one child unit covers both. It also covers
 /// the rounding of a tilted wire's corners. For a straight placement at
 /// magnification 1 the mapped box is already exact.
-fn placed_bbox(b: [f64; 4], data: &CellData, placement: &Affine) -> [f64; 4] {
+pub(crate) fn placed_bbox(b: [f64; 4], data: &CellData, placement: &Affine) -> [f64; 4] {
     let scale = placement.scale();
     #[allow(clippy::float_cmp)]
     if scale == 1.0 && placement.is_manhattan() {

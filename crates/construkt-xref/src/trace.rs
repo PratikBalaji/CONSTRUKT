@@ -266,7 +266,7 @@ fn key(hit: &Hit<'_>) -> (PlacementId, usize) {
     (hit.placement.clone(), hit.shape.element)
 }
 
-fn label_text<'h>(hit: &'h Hit<'_>) -> Option<&'h str> {
+pub(crate) fn label_text<'h>(hit: &'h Hit<'_>) -> Option<&'h str> {
     match &hit.shape.geometry {
         Geometry::Label { text, .. } => Some(text),
         _ => None,

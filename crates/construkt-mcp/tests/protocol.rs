@@ -95,6 +95,7 @@ async fn advertises_read_only_tools() {
             "locate_net",
             "netlist_summary",
             "query_region",
+            "search_design",
             "similar_cells",
             "similar_instances",
             "similar_modules",
@@ -379,8 +380,9 @@ async fn compares_layout_with_netlist() {
 }
 
 /// The counter's wire `q[0]` drawn in metal: from the flip-flop's Q pin on
-/// li1, through met1, to the pins of the two gates it feeds.
-fn wired_layout() -> PathBuf {
+/// li1, through met1, to the pins of the two gates it feeds. `test` keeps
+/// the files of tests that run at the same time apart.
+fn wired_layout(test: &str) -> PathBuf {
     use construkt_core::{Layer, Point};
     use construkt_gds::{Boundary, Cell, Element, Library, Reference, Text, Transform, Units};
     let rect = |layer, datatype, x0, y0, x1, y1| {
@@ -420,14 +422,14 @@ fn wired_layout() -> PathBuf {
         library.cells.push(c);
     }
     library.cells.push(top);
-    let path = std::env::temp_dir().join(format!("construkt_wired_{}.gds", std::process::id()));
+    let path = std::env::temp_dir().join(format!("construkt_{test}_{}.gds", std::process::id()));
     construkt_gds::write_file(&library, &path).unwrap();
     path
 }
 
 #[tokio::test]
 async fn follows_a_net_through_metal() {
-    let layout = wired_layout();
+    let layout = wired_layout("trace");
     let mut files = vec![layout.clone()];
     files.extend(netlist_fixtures());
     let with_stack = |stack: &str| construkt_mcp::Options {
@@ -503,6 +505,67 @@ async fn follows_a_net_through_metal() {
     let found = call(&client, "trace_metal", args).await.unwrap();
     assert_eq!(found["total_pins"], 3);
     assert_eq!(found.get("netlist_check"), None);
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn searches_by_likeness_location_and_wiring() {
+    let layout = wired_layout("search");
+    let mut files = vec![layout.clone()];
+    files.extend(netlist_fixtures());
+    let options = construkt_mcp::Options {
+        stack: Some("sky130".to_owned()),
+        ..construkt_mcp::Options::default()
+    };
+    let server = construkt_mcp::load(&files, &options).unwrap();
+    let plain = construkt_mcp::load(&files[..1], &construkt_mcp::Options::default()).unwrap();
+    std::fs::remove_file(&layout).unwrap();
+    let name = layout.file_stem().unwrap().to_string_lossy().into_owned();
+
+    let client = serve(server).await;
+    let found = call(
+        &client,
+        "search_design",
+        json!({"layout": name, "name": "inv 1", "net": "q[0]", "region": [0.5, 0, 3, 1]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["cells"][0]["cell"], "sky130_fd_sc_hd__inv_1");
+    assert_eq!(found["cells"][0]["netlist_instance"], "_1_");
+    assert_eq!(found["cells"][0]["bbox"], json!([1.0, 0.0, 1.1, 0.1]));
+    assert_eq!(found["cells"][0]["pins_on_net"], json!(["A"]));
+    for (args, reason) in [
+        (json!({"layout": name}), "at least one condition"),
+        (
+            json!({"layout": name, "like_cell": "a", "name": "b"}),
+            "only one of",
+        ),
+        (json!({"layout": name, "net": "nope"}), "fuzzy_find"),
+    ] {
+        let err = call(&client, "search_design", args).await.unwrap_err();
+        assert!(err.contains(reason), "{err}");
+    }
+    client.cancel().await.unwrap();
+
+    // A layout alone can still be searched, but not by net.
+    let client = serve(plain).await;
+    let found = call(
+        &client,
+        "search_design",
+        json!({"layout": name, "name": "xor2"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["cells"][0].get("netlist_instance"), None);
+    let err = call(
+        &client,
+        "search_design",
+        json!({"layout": name, "net": "q[0]"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("sky130"), "{err}");
     client.cancel().await.unwrap();
 }
 

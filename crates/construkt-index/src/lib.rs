@@ -264,6 +264,20 @@ pub struct Hit<'a> {
     pub placement: PlacementId,
 }
 
+/// One placed copy of a cell. See [`LayoutIndex::each_placement`].
+#[derive(Debug, Clone)]
+pub struct Placed<'a> {
+    /// The cell's name.
+    pub cell: &'a str,
+    /// Which copy it is, for [`LayoutIndex::instance_path`].
+    pub placement: PlacementId,
+    /// Box around everything in it, in top-level coordinates. As exact as
+    /// [`LayoutIndex::bounds`].
+    pub bbox: Rect,
+    /// `true` if the cell places no other cells (a standard cell, usually).
+    pub is_leaf: bool,
+}
+
 /// One cell of the design and how often it is used. See
 /// [`LayoutIndex::placed_cells`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -469,6 +483,112 @@ impl LayoutIndex {
             })?;
         }
         ControlFlow::Continue(())
+    }
+
+    /// Calls `found` for every placed cell (not the top cell itself) whose
+    /// box touches `region`, or for all of them if `None`, parents before
+    /// what they place, until it returns [`ControlFlow::Break`]. Cells that
+    /// hold no shapes are left out.
+    ///
+    /// Returns `false` if `found` stopped the search.
+    pub fn each_placement<'a>(
+        &'a self,
+        region: Option<Rect>,
+        mut found: impl FnMut(Placed<'a>) -> ControlFlow<()>,
+    ) -> bool {
+        let id = PlacementId::root(self.root);
+        let at = At {
+            cell: self.root,
+            to_world: Affine::IDENTITY,
+            id: &id,
+        };
+        self.placements_below(&at, region, &mut found).is_continue()
+    }
+
+    fn placements_below<'a>(
+        &'a self,
+        at: &At<'_>,
+        region: Option<Rect>,
+        found: &mut dyn FnMut(Placed<'a>) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let everywhere = Rect::new(
+            Point::new(i64::MIN, i64::MIN),
+            Point::new(i64::MAX, i64::MAX),
+        );
+        // The region as this cell sees it, to visit only nearby array copies.
+        let local = region
+            .and_then(|r| {
+                let inverse = at.to_world.inverse()?;
+                Some(outward(inverse.map_box(to_f(&grow(r, SLACK)))))
+            })
+            .unwrap_or(everywhere);
+        for child in &self.cell(at.cell).children {
+            for_each_copy(&child.kind, &local, |c, r| {
+                let id = at
+                    .id
+                    .child(child.cell, child.element, position(&child.kind, c, r));
+                let to_world = at.to_world.compose(&child.kind.instance(c, r));
+                let Some(bbox) = self.placed_box(child.cell, &to_world) else {
+                    return ControlFlow::Continue(());
+                };
+                if region.is_some_and(|r| !r.intersects(&bbox)) {
+                    return ControlFlow::Continue(());
+                }
+                let data = self.cell(child.cell);
+                found(Placed {
+                    cell: &data.name,
+                    placement: id.clone(),
+                    bbox,
+                    is_leaf: data.children.is_empty(),
+                })?;
+                let next = At {
+                    cell: child.cell,
+                    to_world,
+                    id: &id,
+                };
+                self.placements_below(&next, region, found)
+            })?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// The box around everything in a cell, once placed.
+    fn placed_box(&self, cell: usize, to_world: &Affine) -> Option<Rect> {
+        let data = self.cell(cell);
+        let b = data.bbox?;
+        Some(corners(build::placed_bbox(
+            to_world.map_box(b),
+            data,
+            to_world,
+        )))
+    }
+
+    /// The placed cell that `id` stands for.
+    ///
+    /// Returns `None` if the cell holds no shapes.
+    #[must_use]
+    pub fn placed(&self, id: &PlacementId) -> Option<Placed<'_>> {
+        let data = self.cell(id.0.cell);
+        Some(Placed {
+            cell: &data.name,
+            placement: id.clone(),
+            bbox: self.placed_box(id.0.cell, &self.placement_map(id))?,
+            is_leaf: data.children.is_empty(),
+        })
+    }
+
+    /// The map from a placed cell's coordinates to the top cell's.
+    fn placement_map(&self, id: &PlacementId) -> Affine {
+        let (Some(parent), Some((element, position))) = (&id.0.parent, id.0.via) else {
+            return Affine::IDENTITY;
+        };
+        let children = &self.cell(parent.0.cell).children;
+        let (c, r) = position.unwrap_or((0, 0));
+        // Children are listed in element order.
+        let child = children
+            .binary_search_by_key(&element, |child| child.element)
+            .map_or(Affine::IDENTITY, |i| children[i].kind.instance(c, r));
+        self.placement_map(parent).compose(&child)
     }
 
     /// Calls `found` for every label whose text satisfies `matches`, in the
@@ -714,12 +834,7 @@ impl LayoutIndex {
     /// units larger than the shapes themselves.
     #[must_use]
     pub fn bounds(&self) -> Option<Rect> {
-        self.cell(self.root).bbox.map(|b| {
-            Rect::new(
-                Point::new(build::floor(b[0]), build::floor(b[1])),
-                Point::new(build::ceil(b[2]), build::ceil(b[3])),
-            )
-        })
+        self.cell(self.root).bbox.map(corners)
     }
 
     /// Units of the source library.
@@ -733,6 +848,14 @@ impl LayoutIndex {
     pub fn top(&self) -> &str {
         &self.top
     }
+}
+
+/// The smallest whole-number box around `b`.
+fn corners(b: [f64; 4]) -> Rect {
+    Rect::new(
+        Point::new(build::floor(b[0]), build::floor(b[1])),
+        Point::new(build::ceil(b[2]), build::ceil(b[3])),
+    )
 }
 
 /// The array position to record in an instance path.

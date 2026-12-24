@@ -216,15 +216,30 @@ What goes into a fingerprint:
 
 ## Step 6: Find candidates for a question
 
-**What it does:** When you ask a question, CONSTRUKT figures out which of the three helpers to use. Location questions go to the map, connection questions go to the wiring diagram, and fuzzy "find something like..." questions go to the catalog. Often it uses all three together.
+**What it does:** Answers questions that need more than one helper at once, such as *"which cells like this buffer sit in this corner of the chip, on wire `n42`?"* The map knows the corner, the wiring diagram knows the wire, and the catalog knows what is like the buffer.
 
 **Why it matters:** Each helper is good at a different kind of question. Combining them (called *hybrid retrieval*) gives better results than any one alone.
 
+**In the code:** `construkt-search`.
+
+**Status: working.** Try it with any mix of conditions:
+
+```sh
+construkt search chip.gds chip.v --stack sky130 \
+    --like-cell sky130_fd_sc_hd__buf_12 --region 2700,700,2800,900 --net 'io_out[3]'
+```
+
+You can ask for cells like a layout cell (`--like-cell`), like one particular part of the netlist (`--like-instance`), or with a name like some text (`--name`).
+
+**Matching the two sides.** To mix the helpers, CONSTRUKT has to know that *this* cell in the layout is *that* part in the netlist. The layout doesn't say, so CONSTRUKT works it out like a crossword. It follows every signal wire through the metal, and starts from the wires with a label. If wire `a` feeds exactly one inverter in the layout and exactly one in the netlist, those two must be the same inverter. That settles the inverter's other wire, which settles the next cell, and so on. Where two cells are perfect twins (the same type on the same wires), it says it doesn't know instead of guessing.
+
 ## Step 7: Double-check the candidates
 
-**What it does:** Takes the likely matches from the catalog and confirms them using the exact map and wiring diagram. For example, if the catalog suggests ten similar blocks, we check which ones are actually connected to the signal you asked about.
+**What it does:** Makes sure that every result really fits. Location and wiring are facts, so they decide *whether* a cell is in the answer. Likeness is an estimate, so it only decides the *order*. A cell in the wrong place or on another wire is never returned, however similar it is.
 
 **Why it matters:** Fingerprints are good at "probably," but engineers need "definitely." This step removes wrong guesses before anything reaches the AI, which is the main defense against the AI making things up.
+
+**Status: working**, as part of the same search. **Known limits (for now):** the wiring condition means "directly on this wire", not "a few cells away". Filler cells and perfect twins have no netlist name in the results. Matching the two sides follows every signal wire once, which takes under a second on the Caravel example but will take longer on a bigger chip.
 
 ## Step 8: Answer, with sources
 
@@ -240,7 +255,7 @@ What goes into a fingerprint:
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are eighteen questions it can ask today: five about the layout, six about the wiring, three that line the layout up with the wiring (including following a wire through its metal), and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are nineteen questions it can ask today: five about the layout, six about the wiring, three that line the layout up with the wiring (including following a wire through its metal), one that combines likeness, location and wiring, and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -255,6 +270,8 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 5. **Does "similar" mean similar?** In a cell library, every gate comes in several sizes. We asked CONSTRUKT for each cell's closest look-alike, without letting it see the names, and checked whether it picked the same gate in another size. It did up to 86% of the time, and the right answer was in its top five up to 94% of the time.
 
 6. **A second opinion on following wires.** On a real SKY130 layout we followed all 541 labeled signal wires through their metal and had KLayout, a separate layout tool, do the same. The metal was identical every time. We also started from every cell pin, and the groups of pins we found matched the netlist for all 758 signal wires.
+
+7. **Combined questions, checked against the chip's own records.** The tool that laid out the chip also wrote down where it put every part, by name. CONSTRUKT doesn't read that file, which makes it a good answer key. All 771 cells that CONSTRUKT matched to a netlist part were the right ones, and 1,000 random searches mixing likeness, area and wire returned exactly the right cells.
 
 ## Keeping it safe
 
@@ -275,4 +292,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram, including following wires through the layout's metal) and 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is step 6, one search that combines all three helpers. See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram, including following wires through the layout's metal) 5 (the catalog), 6 and 7 (searches that combine them) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is step 8, answers that carry their sources in a consistent form. See the [roadmap in the main README](../README.md#roadmap).

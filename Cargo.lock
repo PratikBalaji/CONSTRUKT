@@ -342,6 +342,7 @@ dependencies = [
  "construkt-mcp",
  "construkt-netlist",
  "construkt-oasis",
+ "construkt-search",
  "construkt-text",
  "construkt-xref",
  "serde_json",
@@ -398,6 +399,7 @@ dependencies = [
  "construkt-index",
  "construkt-netlist",
  "construkt-oasis",
+ "construkt-search",
  "construkt-text",
  "construkt-xref",
  "rmcp",
@@ -418,6 +420,21 @@ dependencies = [
  "construkt-gds",
  "construkt-index",
  "flate2",
+ "serde_json",
+]
+
+[[package]]
+name = "construkt-search"
+version = "0.0.1"
+dependencies = [
+ "construkt-core",
+ "construkt-embed",
+ "construkt-gds",
+ "construkt-graph",
+ "construkt-index",
+ "construkt-netlist",
+ "construkt-oasis",
+ "construkt-xref",
  "serde_json",
 ]
 

@@ -367,3 +367,42 @@ fn counts_copies_of_each_cell() {
     assert_eq!(index.placed_cells()[0].name, "TOP");
     assert_eq!(index.placed_cells()[0].copies, 1);
 }
+
+#[test]
+fn placements_hold_their_shapes_and_are_found_by_region() {
+    let everything = Rect::new(Point::new(-1 << 40, -1 << 40), Point::new(1 << 40, 1 << 40));
+    for seed in 0..60 {
+        let library = design(seed);
+        let index = LayoutIndex::build(&library, "TOP").unwrap();
+        for hit in index.query(everything, None) {
+            let placed = index.placed(&hit.placement).unwrap();
+            assert_eq!(placed.cell, hit.cell, "seed {seed}");
+            assert_eq!(
+                placed.bbox.union(&hit.shape.bbox),
+                placed.bbox,
+                "seed {seed}: a shape sticks out of its cell"
+            );
+        }
+
+        let collect = |region| {
+            let mut out: Vec<(String, Rect)> = Vec::new();
+            assert!(index.each_placement(region, |p| {
+                assert_eq!(index.placed(&p.placement).unwrap().bbox, p.bbox);
+                out.push((index.instance_path(&p.placement), p.bbox));
+                ControlFlow::Continue(())
+            }));
+            out
+        };
+        let all = collect(None);
+        let mut rng = Rng(seed ^ 0x1234);
+        for _ in 0..50 {
+            let corner = rng.point(4000);
+            let region = Rect::new(corner, Point::new(corner.x + 300, corner.y + 300));
+            let mut want = all.clone();
+            want.retain(|(_, bbox)| bbox.intersects(&region));
+            assert_eq!(collect(Some(region)), want, "seed {seed}");
+        }
+        let stopped = !index.each_placement(None, |_| ControlFlow::Break(()));
+        assert_eq!(stopped, !all.is_empty());
+    }
+}

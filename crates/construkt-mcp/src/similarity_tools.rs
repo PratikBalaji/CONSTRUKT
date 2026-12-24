@@ -271,7 +271,7 @@ impl Server {
     }
 }
 
-fn limit(requested: Option<usize>) -> usize {
+pub(crate) fn limit(requested: Option<usize>) -> usize {
     requested.unwrap_or(DEFAULT_MATCHES).min(MAX_RESULTS)
 }
 
@@ -319,6 +319,6 @@ fn matches<K: AsRef<str>>(
 }
 
 /// Three decimals are plenty for a similarity score.
-fn round(x: f32) -> f32 {
+pub(crate) fn round(x: f32) -> f32 {
     (x * 1000.0).round() / 1000.0
 }

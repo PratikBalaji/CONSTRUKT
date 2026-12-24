@@ -34,6 +34,7 @@
 //! | `compare_layout_netlist` | Do both sides hold the same cells and net names? |
 //! | `locate_net` | Where a net is labeled in the layout |
 //! | `trace_metal` | Every shape and cell pin on a net, followed through metal and vias |
+//! | `search_design` | Placed cells by likeness, location and wiring together |
 //!
 //! Similarity tools (the catalog):
 //!
@@ -54,6 +55,7 @@
 #[cfg(feature = "text-model")]
 mod meaning_tools;
 mod netlist_tools;
+mod search_tools;
 mod similarity_tools;
 mod tools;
 mod xref_tools;

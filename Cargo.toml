@@ -9,6 +9,7 @@ members = [
     "crates/construkt-graph",
     "crates/construkt-embed",
     "crates/construkt-xref",
+    "crates/construkt-search",
     "crates/construkt-text",
     "crates/construkt-cli",
     "crates/construkt-mcp",

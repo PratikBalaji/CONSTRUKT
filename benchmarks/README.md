@@ -168,12 +168,32 @@ The whole comparison, including reading both files, takes 2.7 s (SpyDrNet alone 
 - Pins are compared by cell type and pin name, since a layout doesn't record the netlist's instance names. Two nets that reach the same kinds of pins could be swapped without this check noticing. The KLayout check would notice.
 - This is a small design with few signal wires: most of its cells are filler. The nets are real, routed over up to four metal layers, but none has more than 81 shapes.
 
+## 10. Matching instances and combined search
+
+The place-and-route tool that drew the Caravel example also wrote a DEF file, which lists where it put each of the 487,167 instances, by name. CONSTRUKT never reads that file, so it is an independent answer key for two things.
+
+**Which placed cell is which netlist instance.** A GDSII file doesn't name its instances. CONSTRUKT works the names out from the wiring, starting at the labeled nets. [`xref/links.py`](xref/links.py) checks that each matched cell has the type and position that the DEF file gives for that instance.
+
+**Combined searches.** [`search/check.py`](search/check.py) asks 1,000 random questions, each with a cell to resemble and a region. Three in four also name a net. The expected cells come from the DEF file's positions and a plain text search of the netlist. The set of cells must be exactly right and ordered by score.
+
+| Check | Result |
+| --- | --- |
+| Matched instances confirmed by the DEF file | **771 / 771** |
+| Searches that return exactly the expected cells | **1,000 / 1,000** (2,073 cells; 464 answers are empty) |
+| Time to match all instances | 0.7 s |
+| Time per search, median | about 2 ms |
+
+**Honest limits:**
+
+- Of the 1,464 instances on signal nets, 693 stay unmatched. All are antenna diodes with an identical twin on the same net, which wiring cannot tell apart. The other 485,703 instances are cells such as filler, which touch only power.
+- This checks which cells are returned, not whether the most similar one comes first. How good the likeness scores are is benchmark 5.
+
 ## Reproducing
 
 ```sh
 # optional: also run benchmark 6
 export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/libonnxruntime.so
-./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, look-alike search (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, combined search, look-alike search (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.
