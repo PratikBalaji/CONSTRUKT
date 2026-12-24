@@ -189,6 +189,8 @@ impl<'a> Tracer<'a, '_> {
         let shapes: Vec<Hit<'a>> = under
             .into_iter()
             .filter(|hit| !matches!(hit.shape.geometry, Geometry::Label { .. }))
+            // The query is generous around slanted wires.
+            .filter(|hit| Outline::of(&hit.shape).contains_point(start.point))
             .collect();
         let Some(first) = shapes.first() else {
             self.out.bare_starts += 1;
