@@ -52,7 +52,7 @@ pub(crate) fn place_shape(
                     points,
                     width,
                     segments,
-                    round_ends: end == WireEnd::Round,
+                    end,
                 },
             )
         }
@@ -79,11 +79,11 @@ pub(crate) fn place_shape(
             points,
             width,
             segments,
-            round_ends,
+            end,
         } => {
             let mut corners: Vec<Point> =
                 segments.iter().flat_map(|s| [s.min(), s.max()]).collect();
-            if *round_ends {
+            if *end == WireEnd::Round {
                 // The caps' boxes. Rounding the radius down loses nothing,
                 // for the same reason as in `wire_segments`.
                 let caps = [points.first(), points.last()].into_iter().flatten();
@@ -129,7 +129,8 @@ pub(crate) const SLACK: i64 = 4;
 /// reference or an empty shape.
 ///
 /// For a wire the box is grown on all sides by its half width or its
-/// longest end extension, whichever is larger. That covers the wire's
+/// longest end extension, whichever is larger (by [`corner_reach`] if it
+/// has slanted parts). That covers the wire's
 /// rectangles under any rotation, because rotating a grown box never
 /// shrinks how far it reaches along x or y.
 pub(crate) fn reach(element: &Element) -> Option<Reach> {
@@ -153,7 +154,17 @@ pub(crate) fn reach(element: &Element) -> Option<Reach> {
                 // Absolute widths are covered by growing the query instead.
                 (grow(box_, extension), width, 0)
             } else {
-                (grow(box_, extension.max(width / 2 + 1)), 0, width)
+                let half = width / 2 + 1;
+                let slanted = p
+                    .points
+                    .windows(2)
+                    .any(|w| w[0].x != w[1].x && w[0].y != w[1].y);
+                let margin = if slanted {
+                    corner_reach(half, extension.max(half))
+                } else {
+                    extension.max(half)
+                };
+                (grow(box_, margin), 0, width)
             }
         }
         Element::Ref(_) | Element::Array(_) => return None,
@@ -199,12 +210,12 @@ fn scaled_length(length: i64, to_world: &Affine) -> i64 {
     scaled
 }
 
-/// How a wire ends, in world units.
+/// How a placed wire ends, in database units of the top cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WireEnd {
+pub enum WireEnd {
     /// Ends exactly at the first and last point.
     Flush,
-    /// Ends in a half disk (handled outside the segment rectangles).
+    /// Ends in a half disk.
     Round,
     /// Extends past the first and last point by half the width.
     HalfWidth,
@@ -226,19 +237,53 @@ fn scaled_end(end: PathEnd, to_world: &Affine) -> WireEnd {
     }
 }
 
+/// How far a corner of a wire can lie from the center-line point it belongs
+/// to, whatever the wire's direction: `half` to the side and `extension` ahead.
+fn corner_reach(half: i64, extension: i64) -> i64 {
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let reach = (half as f64).hypot(extension as f64).ceil() as i64;
+    reach
+}
+
+/// The box around the slanted segment `ab` with square-cut ends, `ext_a`
+/// and `ext_b` past its points. Where the extension is `half` it also covers
+/// a mitered corner of up to 90°, whose tip lies on the side of that shape.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+fn slanted_box(a: Point, b: Point, half: i64, ext_a: i64, ext_b: i64) -> Rect {
+    let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let length = dx.hypot(dy);
+    let (dx, dy) = (dx / length, dy / length);
+    let half = half as f64;
+    let (side_x, side_y) = (half * dy.abs(), half * dx.abs());
+    let end = |p: Point, ahead: f64| {
+        let (x, y) = (ahead * dx, ahead * dy);
+        Rect::new(
+            Point::new(
+                p.x + (x - side_x).floor() as i64,
+                p.y + (y - side_y).floor() as i64,
+            ),
+            Point::new(
+                p.x + (x + side_x).ceil() as i64,
+                p.y + (y + side_y).ceil() as i64,
+            ),
+        )
+    };
+    end(a, -(ext_a as f64)).union(&end(b, ext_b as f64))
+}
+
 /// The rectangles a wire covers.
 ///
 /// Horizontal and vertical segments are exact: each is widened by half the
 /// width on both sides and extended at corners (GDSII joins are square) and at
 /// the ends according to the end style. Round ends stop flush here; their
 /// half disks are tested separately. Diagonal segments use a conservative
-/// box widened by half the width.
+/// box (see [`slanted_box`]).
 ///
 /// For an odd width the true edge lies half a unit beyond `width / 2`. Query
 /// regions have integer corners and touching counts as a hit, so a region
 /// reaches the true edge exactly when it reaches the rounded-down one: the
 /// rectangles answer queries exactly without half units.
-fn wire_segments(points: &[Point], width: i64, end: WireEnd) -> Vec<Rect> {
+pub(crate) fn wire_segments(points: &[Point], width: i64, end: WireEnd) -> Vec<Rect> {
     let half = width / 2;
     let (begin_ext, end_ext) = match end {
         WireEnd::Flush | WireEnd::Round => (0, 0),
@@ -274,7 +319,7 @@ fn wire_segments(points: &[Point], width: i64, end: WireEnd) -> Vec<Rect> {
                     Point::new(a.x + half, hi + ext_hi),
                 )
             } else {
-                Rect::new(a, b).expand(half.max(ext_a).max(ext_b))
+                slanted_box(a, b, half, ext_a, ext_b)
             }
         })
         .collect()

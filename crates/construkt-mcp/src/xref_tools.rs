@@ -1,10 +1,17 @@
 //! The cross-reference tools: how the layout and the netlist line up.
 
+use std::collections::BTreeMap;
+
+use construkt_core::Point;
+use construkt_xref::{trace, trace_labeled, trace_net, NetTrace, Stack, Start, Trace, TraceLimits};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{schemars, tool, tool_router, ErrorData};
 use serde::{Deserialize, Serialize};
 
-use crate::tools::{cap, shape_hit, Server, ShapeHit, MAX_SCANNED};
+use crate::tools::{
+    cap, parse_layer, shape_hit, to_db, to_user_rect, Server, ShapeHit, MAX_SCANNED,
+};
+use crate::Layout;
 
 /// Parameters for `compare_layout_netlist`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -85,6 +92,197 @@ pub struct LocateNetResult {
     pub complete: bool,
     /// The labels, with position and instance path.
     pub labels: Vec<ShapeHit>,
+}
+
+/// Parameters for `trace_metal`. Give either `net`, or `x`, `y` and `layer`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TraceMetalParams {
+    /// Layout name, as returned by `list_layouts`.
+    pub layout: String,
+    /// Follow the net that a label in the layout's top cell names. With a
+    /// netlist loaded, any alias of the net works too.
+    #[serde(default)]
+    pub net: Option<String>,
+    /// Or follow whatever is at this point: x in user units (usually micrometers).
+    #[serde(default)]
+    pub x: Option<f64>,
+    /// The point's y, in user units.
+    #[serde(default)]
+    pub y: Option<f64>,
+    /// The metal or via layer the point is on, such as "68/20".
+    #[serde(default)]
+    pub layer: Option<String>,
+    /// Which layers connect, by process name: `sky130`. Leave it out if the
+    /// server was started with a layer stack.
+    #[serde(default)]
+    pub stack: Option<String>,
+    /// Maximum number of shapes and of pins to list (default 100, at most 1000).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Result of `trace_metal`.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TraceMetalResult {
+    /// `false` if the trace stopped early (at 100,000 shapes), as it does on
+    /// power nets of large chips: totals are then lower bounds.
+    pub complete: bool,
+    /// Number of connected metal and via shapes.
+    pub total_shapes: usize,
+    /// Shapes per metal and via.
+    pub per_layer: Vec<TracedLayer>,
+    /// Box around all of them, in user units: [x0, y0, x1, y1].
+    pub bounds: Option<[f64; 4]>,
+    /// Names that labels in the top cell give this metal.
+    pub names: Vec<String>,
+    /// Number of separate pieces the net's labels sit on. More than one
+    /// means the metal does not join them all.
+    pub pieces: usize,
+    /// Number of cell pins reached.
+    pub total_pins: usize,
+    /// The cell pins reached, found from the pin labels inside cells.
+    pub pins: Vec<TracedPin>,
+    /// Comparison with the netlist. Only when `net` was given, a netlist
+    /// is loaded, and the trace is complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub netlist_check: Option<NetlistCheck>,
+    /// The shapes, nearest to the start first.
+    pub shapes: Vec<ShapeHit>,
+}
+
+/// Traced shapes on one metal or via.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TracedLayer {
+    /// Its name in the layer stack, such as `met1`.
+    pub name: String,
+    /// Number of shapes.
+    pub shapes: usize,
+}
+
+/// A pin of a placed cell.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct TracedPin {
+    /// Cell type.
+    pub cell: String,
+    /// Pin name.
+    pub pin: String,
+    /// Path from the top cell to this copy of the cell.
+    pub instance_path: String,
+}
+
+/// The traced pins against the netlist's. Layouts do not record netlist
+/// instance names, so pins are counted by cell type and pin name.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct NetlistCheck {
+    /// Every pin has a counterpart on the other side.
+    pub agrees: bool,
+    /// Number of pins with a counterpart.
+    pub matched: usize,
+    /// Pins the netlist puts on this net that the metal does not reach.
+    pub only_in_netlist: Vec<PinCountRow>,
+    /// Pins the metal reaches that the netlist does not put on this net.
+    pub only_in_layout: Vec<PinCountRow>,
+    /// Other nets labeled on the same metal: a possible short circuit.
+    pub also_named: Vec<String>,
+}
+
+/// A number of equal pins.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct PinCountRow {
+    /// Cell type.
+    pub cell: String,
+    /// Pin name.
+    pub pin: String,
+    /// How many.
+    pub count: usize,
+}
+
+impl Server {
+    /// The layer stack to use: the built-in one asked for, or the server's.
+    fn stack(&self, name: Option<&str>) -> Result<Stack, ErrorData> {
+        let known = Stack::built_in_names().collect::<Vec<_>>().join(", ");
+        match (name, &self.stack) {
+            // Names only: an agent cannot make the server open a file.
+            (Some(name), _) => Stack::built_in(name)
+                .ok_or_else(|| format!("no built-in layer stack {name:?}; there is: {known}")),
+            (None, Some(stack)) => Ok(Stack::clone(stack)),
+            (None, None) => Err(format!(
+                "the server was started without a layer stack (--stack); if the layout is in one of these processes, pass it as stack: {known}"
+            )),
+        }
+        .map_err(|message| ErrorData::invalid_params(message, None))
+    }
+}
+
+/// The part of a trace's report that needs no netlist.
+fn describe_trace(
+    layout: &Layout,
+    stack: &Stack,
+    found: &Trace<'_>,
+    limit: usize,
+) -> TraceMetalResult {
+    let units = layout.library.units;
+    let mut per_part: BTreeMap<usize, usize> = BTreeMap::new();
+    for s in &found.shapes {
+        *per_part.entry(s.part).or_default() += 1;
+    }
+    let pins = found.pins();
+    TraceMetalResult {
+        complete: found.complete,
+        total_shapes: found.shapes.len(),
+        per_layer: per_part
+            .into_iter()
+            .map(|(part, shapes)| TracedLayer {
+                name: stack.parts()[part].name().to_owned(),
+                shapes,
+            })
+            .collect(),
+        bounds: found.bounds().map(|b| to_user_rect(&b, units)),
+        names: found.names().into_iter().map(str::to_owned).collect(),
+        pieces: found.pieces,
+        total_pins: pins.len(),
+        pins: pins
+            .into_iter()
+            .take(limit)
+            .map(|p| TracedPin {
+                cell: p.cell.to_owned(),
+                instance_path: layout.index.instance_path(&p.placement),
+                pin: p.pin,
+            })
+            .collect(),
+        netlist_check: None,
+        shapes: found
+            .shapes
+            .iter()
+            .take(limit)
+            .map(|s| shape_hit(layout, &s.hit, units))
+            .collect(),
+    }
+}
+
+fn netlist_check(design: &crate::Design, found: &NetTrace<'_>, limit: usize) -> NetlistCheck {
+    let rows = |list: &[construkt_xref::PinCount]| {
+        list.iter()
+            .take(limit)
+            .map(|p| PinCountRow {
+                cell: p.cell.clone(),
+                pin: p.pin.clone(),
+                count: p.count,
+            })
+            .collect()
+    };
+    NetlistCheck {
+        agrees: found.pins.agrees(),
+        matched: found.pins.matched,
+        only_in_netlist: rows(&found.pins.only_in_netlist),
+        only_in_layout: rows(&found.pins.only_in_layout),
+        also_named: found
+            .also_named
+            .iter()
+            .take(limit)
+            .map(|&n| design.graph.net(n).name.to_string())
+            .collect(),
+    }
 }
 
 #[tool_router(router = xref_router, vis = "pub(crate)")]
@@ -172,5 +370,65 @@ impl Server {
                 .map(|h| shape_hit(layout, h, units))
                 .collect(),
         }))
+    }
+
+    /// Follow a net through metal and vias.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-parameters error for an unknown layout, net,
+    /// layer or layer stack, or if there is no metal at the start.
+    #[tool(
+        description = "Follow a net through the layout's metal: every connected shape across layers and vias, and every cell pin it reaches, with exact positions. Start from a net name (labeled in the top cell) or from a point (x, y, layer). With a netlist loaded, also checks that the pins reached are the ones the netlist lists, which reveals open and short circuits.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    pub fn trace_metal(
+        &self,
+        Parameters(p): Parameters<TraceMetalParams>,
+    ) -> Result<Json<TraceMetalResult>, ErrorData> {
+        let invalid = |message: String| ErrorData::invalid_params(message, None);
+        let layout = self.layout(&p.layout)?;
+        let stack = self.stack(p.stack.as_deref())?;
+        let limits = TraceLimits::default();
+        let limit = cap(p.limit);
+        let index = &layout.index;
+        match (&p.net, p.x, p.y, &p.layer) {
+            (Some(name), None, None, None) => {
+                let Some(design) = &self.design else {
+                    let found = trace_labeled(index, &stack, &[name], limits)
+                        .map_err(|e| invalid(e.to_string()))?;
+                    return Ok(Json(describe_trace(layout, &stack, &found, limit)));
+                };
+                let net = design
+                    .graph
+                    .net_id(name)
+                    .ok_or_else(|| invalid(format!("no net named {name:?}; try find_nets")))?;
+                let found = trace_net(index, &design.graph, net, &stack, limits)
+                    .map_err(|e| invalid(e.to_string()))?;
+                let mut result = describe_trace(layout, &stack, &found.trace, limit);
+                if found.trace.complete {
+                    result.netlist_check = Some(netlist_check(design, &found, limit));
+                }
+                Ok(Json(result))
+            }
+            (None, Some(x), Some(y), Some(layer_name)) => {
+                let layer = parse_layer(layer_name)?;
+                if stack.part_on(layer).or(stack.labeled_by(layer)).is_none() {
+                    return Err(invalid(format!(
+                        "layer {layer_name} is not a metal or via in the layer stack"
+                    )));
+                }
+                let units = layout.library.units;
+                let point = Point::new(to_db(x, units), to_db(y, units));
+                let found = trace(index, &stack, &[Start { point, layer }], limits);
+                if found.shapes.is_empty() {
+                    return Err(invalid(format!("no shape on {layer_name} at ({x}, {y})")));
+                }
+                Ok(Json(describe_trace(layout, &stack, &found, limit)))
+            }
+            _ => Err(invalid(
+                "give either net, or all of x, y and layer".to_owned(),
+            )),
+        }
     }
 }

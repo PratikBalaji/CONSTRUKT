@@ -147,12 +147,33 @@ The real layout of Caravel's `user_proj_example` (53 MB of GDSII, from the same 
 
 The whole comparison, including reading both files, takes 2.7 s (SpyDrNet alone takes over a minute to read the netlist). To check that disagreements are caught, we deleted one `nand2_1` instance from the netlist. CONSTRUKT reported 56 of 57 types and listed `sky130_fd_sc_hd__nand2_1` (netlist 7, layout 8) first. SpyDrNet represents each Verilog `assign` as a made-up cell type; the script leaves those out, since they are wires.
 
+## 9. Following nets through metal
+
+`construkt trace` follows a net from shape to touching shape and through the vias between layers. We ran it on the same Caravel layout as benchmark 8, with the built-in SKY130 layer stack, and checked it two ways.
+
+**Against KLayout.** KLayout, a separate layout tool, extracts the connectivity of the whole layout from the same layer stack. For every net that a top-cell label names, [`xref/trace.py`](xref/trace.py) compares the area both tools found, layer by layer. A single missing or extra shape counts as a failure.
+
+**Against the netlist.** [`trace_all.rs`](../crates/construkt-xref/examples/trace_all.rs) also starts from every signal pin of every placed cell, with no net names involved, and collects the cell pins it can reach. Those groups of pins must be the netlist's nets.
+
+| Check | Result |
+| --- | --- |
+| Labeled signal nets with exactly KLayout's metal | **541 / 541** (3,600 shapes) |
+| Labeled signal nets whose cell pins match the netlist | **541 / 541** |
+| Signal nets rebuilt from 2,329 cell pins that match the netlist | **758 / 758** |
+| Time per labeled net, median | **0.7 ms** |
+
+**Honest limits:**
+
+- The two power nets are left out. They reach all 487,167 cells through more than 4 million shapes, and a trace stops at 100,000 by default (after about 0.3 s) and says so.
+- Pins are compared by cell type and pin name, since a layout doesn't record the netlist's instance names. Two nets that reach the same kinds of pins could be swapped without this check noticing. The KLayout check would notice.
+- This is a small design with few signal wires: most of its cells are filler. The nets are real, routed over up to four metal layers, but none has more than 81 shapes.
+
 ## Reproducing
 
 ```sh
 # optional: also run benchmark 6
 export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/libonnxruntime.so
-./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, look-alike search (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, look-alike search (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.

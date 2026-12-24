@@ -85,6 +85,73 @@ pub(crate) fn polygon_intersects_rect(polygon: &[Point], rect: &Rect) -> bool {
     })
 }
 
+/// Do two closed polygons share at least one point?
+///
+/// Either some pair of edges meets, or one polygon lies inside the other.
+pub(crate) fn polygons_intersect(a: &[Point], b: &[Point]) -> bool {
+    let (Some(a_box), Some(b_box)) = (Rect::bounding(a), Rect::bounding(b)) else {
+        return false;
+    };
+    // Only edges near the other polygon can meet one of its edges.
+    let b_near: Vec<(Point, Point)> = edges(b)
+        .filter(|&(p, q)| Rect::new(p, q).intersects(&a_box))
+        .collect();
+    let edges_meet = edges(a)
+        .filter(|&(p, q)| Rect::new(p, q).intersects(&b_box))
+        .any(|(p, q)| b_near.iter().any(|&(r, s)| segments_intersect(p, q, r, s)));
+    edges_meet || polygon_contains(a, b[0]) || polygon_contains(b, a[0])
+}
+
+/// Does the closed disk share at least one point with the closed polygon?
+pub(crate) fn disk_intersects_polygon(center: Point, radius: i64, polygon: &[Point]) -> bool {
+    polygon_contains(polygon, center)
+        || edges(polygon).any(|(a, b)| segment_within(a, b, center, radius))
+}
+
+/// Do two closed disks share at least one point?
+pub(crate) fn disks_intersect(a: Point, a_radius: i64, b: Point, b_radius: i64) -> bool {
+    let reach = i128::from(a_radius) + i128::from(b_radius);
+    distance_squared(a, b) <= reach * reach
+}
+
+/// The polygon's edges, including the closing one.
+fn edges(polygon: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    let next = polygon.iter().cycle().skip(1);
+    polygon.iter().zip(next).map(|(&a, &b)| (a, b))
+}
+
+fn distance_squared(a: Point, b: Point) -> i128 {
+    let (dx, dy) = (i128::from(b.x - a.x), i128::from(b.y - a.y));
+    dx * dx + dy * dy
+}
+
+/// Is any point of the segment `ab` at most `radius` from `p`?
+fn segment_within(a: Point, b: Point, p: Point, radius: i64) -> bool {
+    let radius_squared = i128::from(radius) * i128::from(radius);
+    if distance_squared(a, p) <= radius_squared || distance_squared(b, p) <= radius_squared {
+        return true;
+    }
+    let (abx, aby) = (i128::from(b.x - a.x), i128::from(b.y - a.y));
+    let (apx, apy) = (i128::from(p.x - a.x), i128::from(p.y - a.y));
+    let length_squared = abx * abx + aby * aby;
+    let along = abx * apx + aby * apy;
+    if along <= 0 || along >= length_squared {
+        return false; // The nearest point is an end, checked above.
+    }
+    // The distance to the line is |cross| / length.
+    let cross = abx * apy - aby * apx;
+    match (
+        cross.checked_mul(cross),
+        radius_squared.checked_mul(length_squared),
+    ) {
+        (Some(lhs), Some(rhs)) => lhs <= rhs,
+        // Only for coordinates far beyond a real chip's. There, doubles
+        // decide, which can be off by one part in 10^15.
+        #[allow(clippy::cast_precision_loss)]
+        _ => (cross as f64).abs() <= radius as f64 * (length_squared as f64).sqrt(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

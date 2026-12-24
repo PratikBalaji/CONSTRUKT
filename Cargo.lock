@@ -442,6 +442,8 @@ dependencies = [
  "construkt-graph",
  "construkt-index",
  "construkt-netlist",
+ "construkt-oasis",
+ "serde_json",
 ]
 
 [[package]]

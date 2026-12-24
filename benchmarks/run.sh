@@ -65,6 +65,12 @@ mkdir -p "$GDS"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-cli
 "$PY" xref/check.py "$REPO" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v"
 
+echo "== Nets followed through metal vs KLayout and the netlist"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-xref --example trace_all
+STACK="$REPO/crates/construkt-xref/stacks/sky130.txt"
+"$REPO/target/release/examples/trace_all" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" > "$WORK/traced.jsonl"
+"$PY" xref/trace.py "$STACK" "$GDS/user_proj_example.gds" "$WORK/traced.jsonl"
+
 echo "== Look-alike search: does each cell find its other drive strengths?"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
 FAM="$REPO/target/release/examples/families"

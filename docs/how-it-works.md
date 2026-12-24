@@ -144,7 +144,34 @@ Top-cell labels: 578 of 578 name a netlist net
 
 That's the real Caravel example project. When a count is off, the report lists that cell type first, with both numbers.
 
-**Known limits (for now):** wires are linked to the layout through their labels, not yet to every metal shape they run through. Following a wire's metal from layer to layer needs a description of which layers connect through which vias, which differs per manufacturing process. Verilog `generate` blocks and parameterized bus widths aren't expanded, and SPICE names must match in letter case.
+### Following a wire through its metal
+
+A label marks one spot on a wire. The wire itself is a chain of metal shapes that can climb through several layers and cross the whole chip. CONSTRUKT can follow it:
+
+```sh
+construkt trace chip.gds chip.v --stack sky130 --net 'io_out[3]'          # from its label
+construkt trace chip.gds --stack sky130 --at 2790,771.4 --layer 70/20     # from any point
+```
+
+```text
+Net io_out[3]:
+18 connected shape(s): li1 2, mcon 1, met1 5, via 1, met2 3, via2 1, met3 5
+within (2787.205, 771.16)..(2800, 774.945)
+labeled: io_out[3]
+Cell pins reached: 1
+  sky130_fd_sc_hd__buf_12.X  user_proj_example/sky130_fd_sc_hd__buf_12#e215130
+...
+Netlist check: all 1 cell pin(s) of the net match by cell type and pin name
+```
+
+How it gets there:
+
+1. **Learn which layers connect.** A layout file only has layer numbers. Which numbers are metal, and which are the *vias* that join two metals, depends on the manufacturing process. A short text file, the *layer stack*, says so. SKY130's is built in. For another process you write one line per layer (see the [SKY130 one](../crates/construkt-xref/stacks/sky130.txt) for the format).
+2. **Spread out from the start.** Take the shape under the label and ask the map (step 3) for shapes nearby on the same metal, and for vias that join it. Keep those that really touch, then repeat from each of them until nothing new turns up. It works across cell borders, so it doesn't matter which block a piece of metal was drawn in.
+3. **Read the pins on the way.** Standard cells label their own pins. When the wire arrives at a shape labeled `A` inside a NAND gate, it has reached that gate's pin `A`.
+4. **Compare with the netlist.** The netlist says which pins the wire should reach. If the metal misses one, the wire may be broken (an *open*). If it also carries another wire's name, the two may be shorted together.
+
+**Known limits (for now):** a trace needs a starting point, so a wire with no label in the top block has to be started from a point on it. Pins are compared by cell type and pin name ("two `nand2_1` cells on pin `A`"), because the layout doesn't record the netlist's instance names. The built-in SKY130 stack covers metal only: it doesn't follow wires through silicon or polysilicon, and doesn't know about special devices drawn in metal, such as capacitors between met3 and met4 or metal resistors. By default a trace stops after 100,000 shapes and says so, which happens on the power wires of a large chip. Verilog `generate` blocks and parameterized bus widths aren't expanded, and SPICE names must match in letter case.
 
 ## Step 5: Build the catalog (embeddings)
 
@@ -213,7 +240,7 @@ What goes into a fingerprint:
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are seventeen questions it can ask today: five about the layout, six about the wiring, two that line the layout up with the wiring, and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are eighteen questions it can ask today: five about the layout, six about the wiring, three that line the layout up with the wiring (including following a wire through its metal), and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -223,9 +250,11 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 
 1. **A second opinion on every answer.** We asked 12,000 random "what's here?" questions and had a separate, well-known layout tool answer each one too. The two agreed on every single answer.
 2. **A real AI, tested like a new hire.** An AI assistant that had never seen the design answered 13 engineering questions using only CONSTRUKT's plug-in, and got all 13 right. Its first attempt missed one because our tool's wording was ambiguous, so we fixed the tool rather than the test.
-3. **Speed on something big.** A design with 8 million shapes is ready to search in about 3 seconds, and each question takes about 35 millionths of a second.
+3. **Speed on something big.** A design with 808 million shapes is ready to search in about 20 thousandths of a second, and each question takes about 12 millionths of a second.
 4. **A second opinion on the wiring.** We loaded a real SKY130 chip netlist (about 487,000 cells and 1.8 million pins) into CONSTRUKT and into SpyDrNet, a separate netlist library. For every pin we asked "which other pins share its wire?" The two agreed on all 760 connected wires. CONSTRUKT took 2 seconds and SpyDrNet took 70.
 5. **Does "similar" mean similar?** In a cell library, every gate comes in several sizes. We asked CONSTRUKT for each cell's closest look-alike, without letting it see the names, and checked whether it picked the same gate in another size. It did up to 86% of the time, and the right answer was in its top five up to 94% of the time.
+
+6. **A second opinion on following wires.** On a real SKY130 layout we followed all 541 labeled signal wires through their metal and had KLayout, a separate layout tool, do the same. The metal was identical every time. We also started from every cell pin, and the groups of pins we found matched the netlist for all 758 signal wires.
 
 ## Keeping it safe
 
@@ -246,4 +275,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram) and the built-in part of 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is reading OASIS layouts. See the [roadmap in the main README](../README.md#roadmap).
+Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram, including following wires through the layout's metal) and 5 (the catalog) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is step 6, one search that combines all three helpers. See the [roadmap in the main README](../README.md#roadmap).

@@ -28,6 +28,8 @@
 
 **Instance path:** The "street address" of one copy of a block, from the top of the design down, such as `TOP/INV#e1[3,1]`.
 
+**Layer stack:** The list of a manufacturing process's wiring layers and which *vias* connect them. CONSTRUKT needs it to follow a wire from one metal layer to the next.
+
 **Layer:** One material or level in the chip, such as a particular metal wiring level. Each shape belongs to a layer.
 
 **LLM (large language model):** An AI model that reads and writes text, such as the ones behind chat assistants.
@@ -40,6 +42,8 @@
 
 **OASIS:** A newer, more compact layout format designed as a successor to GDSII for very large designs. It saves space by writing repeated shapes once with a repeat pattern, leaving out values that match the previous shape, and optionally compressing parts of the file.
 
+**Open and short:** Two wiring faults. An *open* is a break: two points that should be connected are not. A *short* is the opposite: two different wires touch.
+
 **Pin:** A connection point on a cell, such as the input `A` or output `Y` of an inverter.
 
 **R-tree:** A data structure that organizes shapes by location so you can quickly find everything inside or near a given area.
@@ -47,6 +51,8 @@
 **RAG (retrieval-augmented generation):** A technique where an AI first looks up relevant facts, then writes its answer based on those facts instead of from memory alone.
 
 **SPICE:** A text format that lists circuit parts (transistors, resistors and so on) and the nets joining them. Originally made for circuit simulation.
+
+**Via:** A small plug of metal that connects a wire on one layer to a wire on the layer above or below, like a staircase between floors.
 
 **Verilog:** A language for describing chips. A *structural* or *gate-level* Verilog file is simply a netlist: which cells are used and how they are wired.
 

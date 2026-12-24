@@ -27,6 +27,14 @@
 //! | `find_nets` / `find_instances` | Nets or cells whose name contains some text |
 //! | `trace_connection` | The shortest chain of nets linking two cells |
 //!
+//! Tools that link the two:
+//!
+//! | Tool | What it answers |
+//! | --- | --- |
+//! | `compare_layout_netlist` | Do both sides hold the same cells and net names? |
+//! | `locate_net` | Where a net is labeled in the layout |
+//! | `trace_metal` | Every shape and cell pin on a net, followed through metal and vias |
+//!
 //! Similarity tools (the catalog):
 //!
 //! | Tool | What it answers |
@@ -59,6 +67,7 @@ use construkt_gds::Library;
 use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
 use construkt_netlist::{Format, Warning};
+use construkt_xref::Stack;
 use rmcp::ServiceExt as _;
 
 pub use tools::Server;
@@ -92,6 +101,9 @@ pub struct Options {
     pub layout_top: Option<String>,
     /// Top module of the netlist design. Default: its only top module.
     pub netlist_top: Option<String>,
+    /// The layer stack for `trace_metal`: a built-in one, such as `sky130`,
+    /// or the path of a file (see [`construkt_xref::Stack`]).
+    pub stack: Option<String>,
     /// A local text model for `search_by_meaning`. Needs the `text-model`
     /// feature. Documents (`.md`, `.txt`, `.rst`) can only be served with
     /// a text model.
@@ -120,6 +132,8 @@ pub enum StartError {
         /// What went wrong.
         message: String,
     },
+    /// The layer stack could not be read.
+    Stack(construkt_xref::StackError),
     /// The netlist files could not be read or connected.
     Netlist(String),
     /// Two files would get the same name.
@@ -134,6 +148,7 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoFiles => write!(f, "give at least one layout or netlist file"),
+            Self::Stack(e) => write!(f, "{e}"),
             Self::Netlist(message) => write!(f, "netlist: {message}"),
             Self::Layout { path, message } => write!(f, "{}: {message}", path.display()),
             Self::DuplicateName(name) => write!(
@@ -174,6 +189,8 @@ pub fn load(paths: &[PathBuf], options: &Options) -> Result<Server, StartError> 
             documents[0].display()
         )));
     }
+    let stack = options.stack.as_deref().map(Stack::load).transpose();
+    let stack = stack.map_err(StartError::Stack)?;
     let layouts = load_layouts(&layouts, options.layout_top.as_deref())?;
     let (design, modules) = if netlists.is_empty() {
         (None, Vec::new())
@@ -181,7 +198,7 @@ pub fn load(paths: &[PathBuf], options: &Options) -> Result<Server, StartError> 
         let (design, modules) = load_design(&netlists, options.netlist_top.as_deref())?;
         (Some(Arc::new(design)), modules)
     };
-    let server = Server::new(Arc::new(layouts), design);
+    let server = Server::new(Arc::new(layouts), design, stack);
     match &options.text_model {
         None => Ok(server),
         Some(paths) => with_text_model(server, paths, &modules, &documents),

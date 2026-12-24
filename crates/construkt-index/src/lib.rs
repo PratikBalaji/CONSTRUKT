@@ -37,6 +37,7 @@
 
 mod build;
 mod geometry;
+mod outline;
 mod shape;
 mod transform;
 
@@ -48,6 +49,8 @@ use construkt_core::{Layer, Point, Rect};
 use construkt_gds::{Element, Library, Units};
 
 use build::{aabb, outward, to_f, Builder, CellData, ChildKind};
+pub use outline::Outline;
+pub use shape::WireEnd;
 use shape::{grow, place_shape, SLACK};
 pub use transform::Affine;
 
@@ -149,10 +152,10 @@ pub enum Geometry {
         width: i64,
         /// Covered area, one rectangle (or conservative box) per segment.
         segments: Vec<Rect>,
-        /// True for round-ended wires: each end is then capped by a half
-        /// disk of diameter `width` centered on the first and last point,
-        /// which `segments` does not include.
-        round_ends: bool,
+        /// How the wire ends. Round ends are half disks of diameter `width`
+        /// centered on the first and last point, which `segments` does not
+        /// include.
+        end: WireEnd,
     },
     /// A text label at a point.
     Label {
@@ -190,10 +193,10 @@ impl Shape {
                 points,
                 width,
                 segments,
-                round_ends,
+                end,
             } => {
                 segments.iter().any(|s| s.intersects(region))
-                    || (*round_ends
+                    || (*end == WireEnd::Round
                         && [points.first(), points.last()]
                             .into_iter()
                             .flatten()
@@ -201,6 +204,15 @@ impl Shape {
             }
             Geometry::Label { position, .. } => region.contains_point(*position),
         }
+    }
+
+    /// Do the two shapes overlap or touch? A shared edge or corner counts.
+    ///
+    /// To test one shape against many, keep its [`Outline`] instead.
+    #[must_use]
+    pub fn touches(&self, other: &Self) -> bool {
+        self.bbox.expand(1).intersects(&other.bbox)
+            && Outline::of(self).touches(&Outline::of(other))
     }
 }
 
@@ -218,6 +230,12 @@ struct Step {
 }
 
 impl PlacementId {
+    /// Is this the top cell itself, rather than a cell placed in it?
+    #[must_use]
+    pub fn is_top(&self) -> bool {
+        self.0.parent.is_none()
+    }
+
     fn root(cell: usize) -> Self {
         Self(Arc::new(Step {
             cell,
