@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use construkt_search::{search, Found, Like, Query};
+use construkt_search::{search, Found, Like, Query, SearchLimits};
 use construkt_xref::{Links, Stack};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{schemars, tool, tool_router, ErrorData};
@@ -55,8 +55,9 @@ pub struct SearchDesignParams {
 pub struct SearchResult {
     /// Number of placed cells that fit every condition, listed or not.
     pub total: usize,
-    /// `false` if the net was too large to follow completely, so more cells
-    /// may be on it.
+    /// `false` if the search stopped early, after 5 million cells or on a
+    /// net too large to follow completely. More cells may then fit; ask
+    /// about a smaller region.
     pub complete: bool,
     /// The cells, best match first.
     pub cells: Vec<FoundCell>,
@@ -168,7 +169,7 @@ impl Server {
             stack.as_ref(),
             p.stack.as_deref(),
             |design| {
-                let results = search(design, &query, limit(p.limit))
+                let results = search(design, &query, SearchLimits::results(limit(p.limit)))
                     .map_err(|e| invalid(format!("{e}; fuzzy_find can look up names")))?;
                 let describe = |found: &Found<'_>| FoundCell {
                     cell: found.placed.cell.to_owned(),

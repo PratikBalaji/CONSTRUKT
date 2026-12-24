@@ -19,7 +19,7 @@ use std::time::Instant;
 use construkt_core::{Point, Rect};
 use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
-use construkt_search::{search, Design, Like, Query};
+use construkt_search::{search, Design, Like, Query, SearchLimits};
 use construkt_xref::{Links, Stack};
 use serde_json::json;
 
@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             region: given(region).map(|r| parse_region(&r)).transpose()?,
         };
         let started = Instant::now();
-        let results = search(&design, &query, usize::MAX)?;
+        let results = search(&design, &query, SearchLimits::results(usize::MAX))?;
         micros.push(started.elapsed().as_micros());
         let cells: Vec<_> = results
             .found

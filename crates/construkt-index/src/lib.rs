@@ -470,7 +470,7 @@ impl LayoutIndex {
 
         for entry in data.child_tree.locate_in_envelope_intersecting(envelope) {
             let child = &data.children[entry.index];
-            for_each_copy(&child.kind, &local, |c, r| {
+            for_each_copy(&child.kind, child.kind.first_reach(), &local, |c, r| {
                 let id = at
                     .id
                     .child(child.cell, child.element, position(&child.kind, c, r));
@@ -515,15 +515,29 @@ impl LayoutIndex {
             Point::new(i64::MIN, i64::MIN),
             Point::new(i64::MAX, i64::MAX),
         );
-        // The region as this cell sees it, to visit only nearby array copies.
-        let local = region
-            .and_then(|r| {
-                let inverse = at.to_world.inverse()?;
-                Some(outward(inverse.map_box(to_f(&grow(r, SLACK)))))
-            })
-            .unwrap_or(everywhere);
         for child in &self.cell(at.cell).children {
-            for_each_copy(&child.kind, &local, |c, r| {
+            let data = self.cell(child.cell);
+            let Some(bbox) = data.bbox else { continue };
+            // The first copy's box and the region, both as this cell sees
+            // them, to visit only nearby array copies. The region is grown
+            // by all that `placed_bbox` and rounding may add to the box.
+            let base = child.kind.instance(0, 0);
+            let first = base.map_box(bbox);
+            let margin = SLACK
+                .saturating_add(data.absolute_width)
+                .saturating_add(build::ceil(at.to_world.scale() * base.scale()));
+            let mut local = region
+                .zip(at.to_world.inverse())
+                .map_or(everywhere, |(region, inverse)| {
+                    outward(inverse.map_box(to_f(&grow(region, margin))))
+                });
+            // Seen from a tilted cell, the upright box around a copy sticks
+            // out of the copy's own box, by less than that box's size.
+            if !at.to_world.is_manhattan() {
+                let size = (first[2] - first[0]) + (first[3] - first[1]);
+                local = grow(local, build::ceil(size) + 1);
+            }
+            for_each_copy(&child.kind, first, &local, |c, r| {
                 let id = at
                     .id
                     .child(child.cell, child.element, position(&child.kind, c, r));
@@ -534,7 +548,6 @@ impl LayoutIndex {
                 if region.is_some_and(|r| !r.intersects(&bbox)) {
                     return ControlFlow::Continue(());
                 }
-                let data = self.cell(child.cell);
                 found(Placed {
                     cell: &data.name,
                     placement: id.clone(),
@@ -696,17 +709,22 @@ impl LayoutIndex {
                         Point::new(i64::MIN, i64::MIN),
                         Point::new(i64::MAX, i64::MAX),
                     );
-                    for_each_copy(&child.kind, &everywhere, |c, r| {
-                        let id =
-                            at.id
-                                .child(child.cell, child.element, position(&child.kind, c, r));
-                        let next = At {
-                            cell: child.cell,
-                            to_world: at.to_world.compose(&child.kind.instance(c, r)),
-                            id: &id,
-                        };
-                        self.labels_below(&next, matches, relevant, found)
-                    })?;
+                    for_each_copy(
+                        &child.kind,
+                        child.kind.first_reach(),
+                        &everywhere,
+                        |c, r| {
+                            let id =
+                                at.id
+                                    .child(child.cell, child.element, position(&child.kind, c, r));
+                            let next = At {
+                                cell: child.cell,
+                                to_world: at.to_world.compose(&child.kind.instance(c, r)),
+                                id: &id,
+                            };
+                            self.labels_below(&next, matches, relevant, found)
+                        },
+                    )?;
                 }
             }
         }
@@ -735,19 +753,24 @@ impl LayoutIndex {
         );
         let mut culprit = None;
         for child in &data.children {
-            let _ = for_each_copy(&child.kind, &everywhere, |c, r| {
-                let next = At {
-                    cell: child.cell,
-                    to_world: at.to_world.compose(&child.kind.instance(c, r)),
-                    id: at.id,
-                };
-                culprit = self.out_of_range(&next);
-                if culprit.is_some() {
-                    ControlFlow::Break(())
-                } else {
-                    ControlFlow::Continue(())
-                }
-            });
+            let _ = for_each_copy(
+                &child.kind,
+                child.kind.first_reach(),
+                &everywhere,
+                |c, r| {
+                    let next = At {
+                        cell: child.cell,
+                        to_world: at.to_world.compose(&child.kind.instance(c, r)),
+                        id: at.id,
+                    };
+                    culprit = self.out_of_range(&next);
+                    if culprit.is_some() {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
+                },
+            );
             if culprit.is_some() {
                 break;
             }
@@ -863,13 +886,15 @@ fn position(kind: &ChildKind, c: u16, r: u16) -> Option<(u16, u16)> {
     matches!(kind, ChildKind::Array { .. }).then_some((c, r))
 }
 
-/// Calls `each` for every copy that a placement element makes whose reach
-/// may touch `local` (a region in the parent's coordinates).
+/// Calls `each` for every copy that a placement element makes whose box may
+/// touch `local`. `first` is the box of the copy at column 0, row 0, and both
+/// are in the parent's coordinates.
 ///
 /// For the usual grids, whose steps run along x and y, only the columns and
 /// rows that can touch the region are visited. Other grids check each copy.
 fn for_each_copy(
     kind: &ChildKind,
+    first: [f64; 4],
     local: &Rect,
     mut each: impl FnMut(u16, u16) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
@@ -878,7 +903,6 @@ fn for_each_copy(
         rows,
         column,
         row,
-        first,
         ..
     } = kind
     else {

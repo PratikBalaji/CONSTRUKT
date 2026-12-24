@@ -7,7 +7,7 @@ use construkt_embed::cell_fingerprints;
 use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
 use construkt_netlist::Format;
-use construkt_search::{search, Design, Found, Like, Query};
+use construkt_search::{search, Design, Found, Like, Query, SearchLimits};
 use construkt_xref::{Links, Stack};
 
 use crate::{load, parse_region, show_rect, single_top, to_db_rect};
@@ -106,7 +106,8 @@ pub fn answer(s: &Settings) -> Result<String, String> {
         graph: graph.as_ref(),
         links: links.as_ref(),
     };
-    let results = search(&design, &query, s.limit).map_err(|e| e.to_string())?;
+    let results =
+        search(&design, &query, SearchLimits::results(s.limit)).map_err(|e| e.to_string())?;
 
     let mut out = String::new();
     let _ = writeln!(

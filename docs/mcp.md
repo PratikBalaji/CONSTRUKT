@@ -92,7 +92,7 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 
 All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools and `search_design`). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
 
-The first `search_design` call with a netlist and a layer stack also works out which placed cell is which netlist instance. That takes under a second on the Caravel example and longer on bigger chips. Later calls reuse the result.
+The first `search_design` call with a netlist and a layer stack also works out which placed cell is which netlist instance. That takes under a second on the Caravel example and longer on bigger chips. Later calls reuse the result. A search without a net looks at up to 5 million placed cells; if it stops there, `complete` is `false` and a smaller `region` gives a full answer.
 
 ## Safety
 

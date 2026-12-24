@@ -13,7 +13,6 @@
 //! What is searched are the placed cells of a layout: each result is one
 //! copy of a cell at one spot, with its netlist name where that is known.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::ControlFlow;
@@ -26,6 +25,27 @@ use construkt_xref::{trace, trace_labeled, Links, Stack, TraceError, TraceLimits
 
 /// Names scoring below this do not count as resembling the text.
 const MIN_NAME_SCORE: f32 = 0.2;
+
+/// How much to look at and to return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchLimits {
+    /// Most results to return.
+    pub max_found: usize,
+    /// Most placed cells to look at. A tiny file can place billions.
+    pub max_scanned: usize,
+}
+
+impl SearchLimits {
+    /// At most `max_found` results, after looking at no more than 5 million
+    /// placed cells, which takes a few seconds.
+    #[must_use]
+    pub fn results(max_found: usize) -> Self {
+        Self {
+            max_found,
+            max_scanned: 5_000_000,
+        }
+    }
+}
 
 /// What to search. Only the layout is required; conditions that need more
 /// say so in a [`SearchError`].
@@ -93,8 +113,9 @@ pub struct Results<'a> {
     pub found: Vec<Found<'a>>,
     /// How many cells fit all conditions, listed or not.
     pub total: usize,
-    /// `false` if the net was too large to follow completely, so there may
-    /// be more cells on it.
+    /// `false` if the search stopped at [`SearchLimits::max_scanned`], or
+    /// the net was too large to follow completely. There may then be more
+    /// cells that fit, and better ones.
     pub complete: bool,
 }
 
@@ -135,7 +156,7 @@ impl fmt::Display for SearchError {
 impl std::error::Error for SearchError {}
 
 /// Finds the placed cells that fit every condition of `query`, and returns
-/// the `limit` best ones.
+/// the best ones.
 ///
 /// # Errors
 ///
@@ -144,13 +165,13 @@ impl std::error::Error for SearchError {}
 pub fn search<'a>(
     design: &Design<'a>,
     query: &Query,
-    limit: usize,
+    limits: SearchLimits,
 ) -> Result<Results<'a>, SearchError> {
     if query.like.is_none() && query.region.is_none() && query.net.is_none() {
         return Err(SearchError::Empty);
     }
     let mut ranking = Ranking::new(design, query.like.as_ref())?;
-    let mut scored: Vec<Found<'a>> = Vec::new();
+    let mut best = Best::new(limits.max_found);
     let mut consider = |placed: Placed<'a>, pins_on_net: Vec<String>| {
         let instance = design.links.and_then(|l| l.instance(&placed.placement));
         let likeness = match ranking.score(&placed, instance) {
@@ -158,7 +179,7 @@ pub fn search<'a>(
             Score::Ranked(comparison) => Some(comparison),
             Score::Unfit => return,
         };
-        scored.push(Found {
+        best.push(Found {
             placed,
             instance,
             likeness,
@@ -167,10 +188,10 @@ pub fn search<'a>(
     };
 
     // The narrower condition picks the candidates; the other one checks them.
-    let mut complete = true;
+    let complete;
     if let Some(name) = &query.net {
-        let on_net;
-        (on_net, complete) = cells_on_net(design, name)?;
+        let (on_net, whole_net) = cells_on_net(design, name)?;
+        complete = whole_net;
         for (placement, pins) in on_net {
             let Some(placed) = design.index.placed(&placement) else {
                 continue;
@@ -180,22 +201,62 @@ pub fn search<'a>(
             }
         }
     } else {
-        design.index.each_placement(query.region, |placed| {
+        let mut scanned = 0;
+        complete = design.index.each_placement(query.region, |placed| {
+            if scanned == limits.max_scanned {
+                return ControlFlow::Break(());
+            }
+            scanned += 1;
             consider(placed, Vec::new());
             ControlFlow::Continue(())
         });
     }
 
-    let total = scored.len();
-    let score = |f: &Found<'_>| f.likeness.as_ref().map_or(0.0, |c| c.score);
-    // A stable sort: equally good matches stay in design order.
-    scored.sort_by(|a, b| score(b).partial_cmp(&score(a)).unwrap_or(Ordering::Equal));
-    scored.truncate(limit);
     Ok(Results {
-        found: scored,
-        total,
+        total: best.total,
+        found: best.finish(),
         complete,
     })
+}
+
+/// Keeps the best results without holding on to all of them.
+struct Best<'a> {
+    found: Vec<Found<'a>>,
+    max: usize,
+    /// Results seen, kept or not.
+    total: usize,
+}
+
+impl<'a> Best<'a> {
+    fn new(max: usize) -> Self {
+        Self {
+            found: Vec::new(),
+            max,
+            total: 0,
+        }
+    }
+
+    fn push(&mut self, found: Found<'a>) {
+        self.total += 1;
+        self.found.push(found);
+        // Sorting only once in a while keeps this cheap.
+        if self.found.len() >= self.max.saturating_mul(2).max(1024) {
+            self.shrink();
+        }
+    }
+
+    /// Drops all but the best. The sort is stable, so equally good results
+    /// stay in design order.
+    fn shrink(&mut self) {
+        let score = |f: &Found<'_>| f.likeness.as_ref().map_or(0.0, |c| c.score);
+        self.found.sort_by(|a, b| score(b).total_cmp(&score(a)));
+        self.found.truncate(self.max);
+    }
+
+    fn finish(mut self) -> Vec<Found<'a>> {
+        self.shrink();
+        self.found
+    }
 }
 
 type PinsByCell = Vec<(PlacementId, BTreeSet<String>)>;

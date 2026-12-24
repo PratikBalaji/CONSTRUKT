@@ -13,6 +13,10 @@ use crate::{trace, Stack, Start, TraceLimits};
 /// Nets with more pins than this are taken for power and not followed.
 const MAX_SIGNAL_PINS: usize = 10_000;
 
+/// Most pin labels to follow. A design with more is not matched at all: with
+/// some of its wiring unknown, matches could be wrong.
+const MAX_PINS: usize = 5_000_000;
+
 /// How many wires away a cell's surroundings may be compared. Larger
 /// distances only matter for long chains of equal cells.
 const MAX_RADIUS: usize = 32;
@@ -27,7 +31,8 @@ const MAX_RADIUS: usize = 32;
 ///
 /// Only matches without an alternative are made. Cells that the wiring
 /// cannot tell apart stay unmatched: two equal diodes on one wire, or
-/// filler cells, which touch nothing but power.
+/// filler cells, which touch nothing but power. Layouts with more than 5
+/// million signal pins are not matched at all.
 #[derive(Debug, Clone, Default)]
 pub struct Links {
     placements: HashMap<InstId, PlacementId>,
@@ -193,9 +198,15 @@ fn layout_side<'n>(index: &LayoutIndex, graph: &'n Connectivity, stack: &Stack) 
             if is_pin && !hit.placement.is_top() && stack.labeled_by(hit.shape.layer).is_some() {
                 labels.push(hit);
             }
+            if labels.len() > MAX_PINS {
+                return ControlFlow::Break(());
+            }
             ControlFlow::Continue(())
         },
     );
+    if labels.len() > MAX_PINS {
+        labels.clear();
+    }
 
     let mut out = LayoutSide {
         side: Side::default(),

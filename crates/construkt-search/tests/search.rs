@@ -2,10 +2,12 @@
 
 use construkt_core::{Layer, Point, Rect};
 use construkt_embed::{cell_fingerprints, Fingerprint};
-use construkt_gds::{Boundary, Cell, Element, Library, Reference, Text, Transform, Units};
+use construkt_gds::{
+    ArrayRef, Boundary, Cell, Element, Library, Reference, Text, Transform, Units,
+};
 use construkt_graph::Connectivity;
 use construkt_index::LayoutIndex;
-use construkt_search::{search, Design, Like, Query, Results, SearchError};
+use construkt_search::{search, Design, Like, Query, Results, SearchError, SearchLimits};
 use construkt_xref::{Links, Stack};
 
 fn rect(layer: u16, x0: i64, y0: i64, x1: i64, y1: i64) -> Element {
@@ -116,7 +118,7 @@ impl Chip {
     }
 
     fn ask(&self, query: &Query) -> Results<'_> {
-        search(&self.design(), query, 10).unwrap()
+        search(&self.design(), query, SearchLimits::results(10)).unwrap()
     }
 
     fn names(&self, results: &Results<'_>) -> Vec<String> {
@@ -213,8 +215,15 @@ fn limits_the_list_but_counts_everything() {
         region: Some(region(0, 1000)),
         ..Query::default()
     };
-    let results = search(&chip.design(), &query, 1).unwrap();
+    let ask = |limits| search(&chip.design(), &query, limits).unwrap();
+    let results = ask(SearchLimits::results(1));
     assert_eq!((results.found.len(), results.total), (1, 4));
+    assert!(results.complete);
+    let stopped = ask(SearchLimits {
+        max_found: 10,
+        max_scanned: 3,
+    });
+    assert_eq!((stopped.total, stopped.complete), (3, false));
 }
 
 #[test]
@@ -229,7 +238,7 @@ fn a_layout_alone_is_enough_for_layout_questions() {
         like: Some(Like::Cell("inv_1".into())),
         ..on_net("in")
     };
-    let results = search(&alone, &query, 10).unwrap();
+    let results = search(&alone, &query, SearchLimits::results(10)).unwrap();
     assert_eq!(results.total, 1);
     assert_eq!(results.found[0].instance, None);
 }
@@ -238,7 +247,9 @@ fn a_layout_alone_is_enough_for_layout_questions() {
 fn explains_questions_it_cannot_answer() {
     let chip = chip();
     let design = chip.design();
-    let fail = |design: &Design<'_>, query: &Query| search(design, query, 10).unwrap_err();
+    let fail = |design: &Design<'_>, query: &Query| {
+        search(design, query, SearchLimits::results(10)).unwrap_err()
+    };
     assert_eq!(fail(&design, &Query::default()), SearchError::Empty);
     assert_eq!(
         fail(&design, &like(Like::Cell("nope".into()))),
@@ -260,4 +271,51 @@ fn explains_questions_it_cannot_answer() {
     for query in [on_net("n1"), like(wired_like("u_big"))] {
         assert!(matches!(fail(&bare, &query), SearchError::Missing(_)));
     }
+}
+
+#[test]
+fn keeps_the_best_of_many() {
+    // 90,000 plain gates and, far down the list, one that fits better.
+    let array = |cell: &str, rows, y| {
+        Element::Array(ArrayRef {
+            cell: cell.into(),
+            origin: Point::new(0, y),
+            transform: Transform::IDENTITY,
+            columns: 300,
+            rows,
+            column_end: Point::new(300 * 200, 0),
+            row_end: Point::new(0, i64::from(rows) * 200),
+        })
+    };
+    let mut top = Cell::new("chip");
+    top.elements = vec![array("inv_1", 150, 0)];
+    top.elements.push(Element::Ref(Reference {
+        cell: "inv_4".into(),
+        origin: Point::new(0, 50_000),
+        transform: Transform::IDENTITY,
+    }));
+    top.elements.push(array("inv_1", 150, 100_000));
+    let mut library = Library::new("chip", Units::default());
+    library.cells = vec![gate("inv_1", 1), gate("inv_4", 4), top];
+    let index = LayoutIndex::build(&library, "chip").unwrap();
+    let design = Design {
+        index: &index,
+        fingerprints: &cell_fingerprints(&library),
+        stack: None,
+        graph: None,
+        links: None,
+    };
+    let query = like(Like::Cell("inv_4".into()));
+    let results = search(&design, &query, SearchLimits::results(3)).unwrap();
+    assert_eq!((results.total, results.complete), (90_001, true));
+    let at: Vec<(i64, i64)> = results
+        .found
+        .iter()
+        .map(|f| (f.placed.bbox.min().x, f.placed.bbox.min().y))
+        .collect();
+    assert_eq!(
+        at,
+        [(0, 50_000), (0, 0), (0, 200)],
+        "best, then design order"
+    );
 }
