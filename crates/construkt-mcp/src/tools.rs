@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use rmcp::handler::server::router::tool::ToolRouter;
 
+use construkt_xref::Stack;
+
 use crate::{Design, Layout};
 
 /// Hard cap on items returned by any tool, whatever the agent asks for.
@@ -41,7 +43,8 @@ as leads to confirm with the exact tools. If search_by_meaning is \
 offered, it finds cells, modules and document passages from a plain-language \
 description. With both a layout and a netlist loaded, \
 compare_layout_netlist checks that they describe the same design and \
-locate_net finds where a net is labeled in the layout. \
+locate_net finds where a net is labeled in the layout. trace_metal follows a \
+net from there through metal and vias, to every shape and cell pin on it. \
 Cite paths, net names and coordinates in answers so engineers can verify \
 them.";
 
@@ -51,6 +54,7 @@ them.";
 pub struct Server {
     pub(crate) layouts: Arc<BTreeMap<String, Layout>>,
     pub(crate) design: Option<Arc<Design>>,
+    pub(crate) stack: Option<Arc<Stack>>,
     #[cfg(feature = "text-model")]
     pub(crate) meaning: Option<Arc<crate::meaning_tools::Meaning>>,
     tool_router: ToolRouter<Self>,
@@ -246,10 +250,15 @@ pub struct ShapeList {
 }
 
 impl Server {
-    pub(crate) fn new(layouts: Arc<BTreeMap<String, Layout>>, design: Option<Arc<Design>>) -> Self {
+    pub(crate) fn new(
+        layouts: Arc<BTreeMap<String, Layout>>,
+        design: Option<Arc<Design>>,
+        stack: Option<Stack>,
+    ) -> Self {
         Self {
             layouts,
             design,
+            stack: stack.map(Arc::new),
             #[cfg(feature = "text-model")]
             meaning: None,
             tool_router: Self::layout_router()
@@ -577,7 +586,7 @@ fn layer_name(layer: Layer) -> String {
     format!("{}/{}", layer.layer, layer.datatype)
 }
 
-fn parse_layer(s: &str) -> Result<Layer, ErrorData> {
+pub(crate) fn parse_layer(s: &str) -> Result<Layer, ErrorData> {
     let invalid = || {
         ErrorData::invalid_params(
             format!("invalid layer {s:?}; expected LAYER/DATATYPE such as \"68/20\""),
@@ -594,7 +603,7 @@ fn parse_layer(s: &str) -> Result<Layer, ErrorData> {
 /// User units to database units. Values beyond the i64 range saturate, which
 /// simply makes the region cover everything in that direction.
 #[allow(clippy::cast_possible_truncation)]
-fn to_db(value: f64, units: Units) -> i64 {
+pub(crate) fn to_db(value: f64, units: Units) -> i64 {
     (value / units.user_units_per_db_unit).round() as i64
 }
 
@@ -611,7 +620,7 @@ pub(crate) fn to_user(value: i64, units: Units) -> f64 {
     (value as f64 * step * scale).round() / scale
 }
 
-fn to_user_rect(r: &Rect, units: Units) -> [f64; 4] {
+pub(crate) fn to_user_rect(r: &Rect, units: Units) -> [f64; 4] {
     [
         to_user(r.min().x, units),
         to_user(r.min().y, units),

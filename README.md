@@ -52,10 +52,10 @@ Early but real: the GDSII and OASIS readers, the exact geometry index, the Veril
 | `construkt-netlist` | Structural Verilog and SPICE/CDL netlist readers |
 | `construkt-graph` | Connectivity graph: nets, pins, drivers, tracing between cells |
 | `construkt-embed` | Design fingerprints: look-alike cells, modules and instances, fuzzy name search |
-| `construkt-xref` | Links layout and netlist: per-cell-type count check, net labels |
+| `construkt-xref` | Links layout and netlist: per-cell-type count check, net labels, following nets through metal and vias |
 | `construkt-text` | Optional local text model: search cells, modules and documents by meaning (off by default) |
 | `construkt-mcp` | MCP server exposing read-only layout and netlist tools to AI agents |
-| `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `similar`, `compare`, `mcp`) |
+| `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `similar`, `compare`, `trace`, `mcp`) |
 
 ## Benchmarks
 
@@ -69,6 +69,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | OASIS reader vs. gdstk, on files from three different writers | **2,000 / 2,000 exact** on each, compressed and uncompressed |
 | Real SKY130 chip netlist (487k cells, 1.8 M pins) vs. SpyDrNet | **760 / 760 nets identical**, loaded in 1.7 s (SpyDrNet: 70 s) |
 | Real Caravel layout vs. its netlist: cell-type counts and pin labels | **57 / 57** types and **578 / 578** labels agree, matching gdstk + SpyDrNet |
+| Following nets through metal on the same layout | **541 / 541** nets cover exactly the metal KLayout finds, and **758 / 758** signal nets reach exactly the netlist's cell pins |
 | Look-alike search: does each SKY130 cell find its other drive strengths? | in top 5 for **85–94%** of cells (random: under 1%), no AI model |
 | Optional text model: find a SKY130 cell from its one-line description | top 5 for **25%** (fuzzy names: 16%, random: about 3%) |
 
@@ -76,10 +77,10 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 
 ```sh
 cargo install --git https://github.com/PratikBalaji/CONSTRUKT construkt-cli
-claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*.cdl
+claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*.cdl --stack sky130
 ```
 
-Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* or *"what drives net n42, and how does it reach the output register?"*. Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list. To let it search your specs and the design by meaning, see [Search by meaning](docs/text-model.md).
+Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* *"what drives net n42, and how does it reach the output register?"* or *"which metal does wb_clk_i run through?"*. (`--stack` names the chip's manufacturing process, and is only needed for following metal.) Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list. To let it search your specs and the design by meaning, see [Search by meaning](docs/text-model.md).
 
 ## Getting started
 
@@ -112,7 +113,7 @@ cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counte
 1. ~~GDSII reader with hierarchy (cells, references, arrays)~~ ✅
 2. ~~R-tree index with layer-aware region queries~~ ✅
 3. ~~Structural Verilog / SPICE netlist parser and connectivity graph~~ ✅
-4. Layout-to-netlist cross-references: ✅ cell-type count check and net labels; following each net through its metal shapes to follow
+4. ~~Layout-to-netlist cross-references: cell-type count check, net labels, and following each net through its metal shapes~~ ✅
 5. Embedding pipeline and hybrid retrieval (vector + spatial + graph): ✅ built-in fingerprints and an optional local text model ([search by meaning](docs/text-model.md))
 6. LLM-facing query API that cites source coordinates
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅

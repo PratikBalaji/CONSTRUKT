@@ -1,0 +1,17 @@
+# SkyWater SKY130: local interconnect, five metals and the vias between them.
+#
+# Layer numbers are GDSII layer/datatype pairs from the process
+# documentation (https://skywater-pdk.readthedocs.io). "labels" lists the
+# layers whose text names a net on that metal.
+
+metal li1   67/20  labels 67/5 67/16
+via   mcon  67/44  joins li1 met1
+metal met1  68/20  labels 68/5 68/16
+via   via   68/44  joins met1 met2
+metal met2  69/20  labels 69/5 69/16
+via   via2  69/44  joins met2 met3
+metal met3  70/20  labels 70/5 70/16
+via   via3  70/44  joins met3 met4
+metal met4  71/20  labels 71/5 71/16
+via   via4  71/44  joins met4 met5
+metal met5  72/20  labels 72/5 72/16

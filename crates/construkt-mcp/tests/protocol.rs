@@ -98,7 +98,8 @@ async fn advertises_read_only_tools() {
             "similar_cells",
             "similar_instances",
             "similar_modules",
-            "trace_connection"
+            "trace_connection",
+            "trace_metal"
         ]
     );
     for tool in &tools {
@@ -374,6 +375,134 @@ async fn compares_layout_with_netlist() {
     .await
     .unwrap_err();
     assert!(err.contains("no net named"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+/// The counter's wire `q[0]` drawn in metal: from the flip-flop's Q pin on
+/// li1, through met1, to the pins of the two gates it feeds.
+fn wired_layout() -> PathBuf {
+    use construkt_core::{Layer, Point};
+    use construkt_gds::{Boundary, Cell, Element, Library, Reference, Text, Transform, Units};
+    let rect = |layer, datatype, x0, y0, x1, y1| {
+        Element::Boundary(Boundary {
+            layer: Layer { layer, datatype },
+            points: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(x, y)| Point::new(x, y))
+                .to_vec(),
+        })
+    };
+    let label = |layer, text: &str, x, y| {
+        Element::Text(Text {
+            layer: Layer { layer, datatype: 5 },
+            position: Point::new(x, y),
+            text: text.to_owned(),
+            transform: Transform::IDENTITY,
+        })
+    };
+    let mut library = Library::new("wired", Units::default());
+    let mut top = Cell::new("wired");
+    top.elements.push(rect(68, 20, 0, 40, 2100, 60));
+    top.elements.push(label(68, "q[0]", 1500, 50));
+    for (i, (cell, pin)) in [("dfrtp_1", "Q"), ("inv_1", "A"), ("xor2_1", "A")]
+        .into_iter()
+        .enumerate()
+    {
+        let x = i64::try_from(i).unwrap() * 1000;
+        let mut c = Cell::new(format!("sky130_fd_sc_hd__{cell}"));
+        c.elements.push(rect(67, 20, 0, 0, 100, 100));
+        c.elements.push(label(67, pin, 50, 50));
+        top.elements.push(Element::Ref(Reference {
+            cell: c.name.clone(),
+            origin: Point::new(x, 0),
+            transform: Transform::IDENTITY,
+        }));
+        top.elements.push(rect(67, 44, x + 45, 45, x + 55, 55));
+        library.cells.push(c);
+    }
+    library.cells.push(top);
+    let path = std::env::temp_dir().join(format!("construkt_wired_{}.gds", std::process::id()));
+    construkt_gds::write_file(&library, &path).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn follows_a_net_through_metal() {
+    let layout = wired_layout();
+    let mut files = vec![layout.clone()];
+    files.extend(netlist_fixtures());
+    let with_stack = |stack: &str| construkt_mcp::Options {
+        stack: Some(stack.to_owned()),
+        ..construkt_mcp::Options::default()
+    };
+    let server = construkt_mcp::load(&files, &with_stack("sky130")).unwrap();
+    let plain = construkt_mcp::load(&files[..1], &construkt_mcp::Options::default()).unwrap();
+    let bad = construkt_mcp::load(&files, &with_stack("no-such-stack")).unwrap_err();
+    assert!(bad.to_string().contains("sky130"), "{bad}");
+    std::fs::remove_file(&layout).unwrap();
+    let name = layout.file_stem().unwrap().to_string_lossy().into_owned();
+
+    let client = serve(server).await;
+    let found = call(
+        &client,
+        "trace_metal",
+        json!({"layout": name, "net": "q[0]"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["complete"], true);
+    assert_eq!(found["total_shapes"], 7);
+    assert_eq!(found["per_layer"][0], json!({"name": "li1", "shapes": 3}));
+    assert_eq!(found["bounds"], json!([0.0, 0.0, 2.1, 0.1]));
+    assert_eq!(found["total_pins"], 3);
+    assert_eq!(found["netlist_check"]["agrees"], true, "{found}");
+    assert_eq!(found["netlist_check"]["matched"], 3);
+
+    // The same metal, from a point on it.
+    let by_point = call(
+        &client,
+        "trace_metal",
+        json!({"layout": name, "x": 1.05, "y": 0.05, "layer": "67/20", "limit": 1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_point["total_shapes"], 7);
+    assert_eq!(by_point["shapes"].as_array().unwrap().len(), 1);
+    assert_eq!(by_point["names"], json!(["q[0]"]));
+
+    for (args, reason) in [
+        (json!({"layout": name, "net": "q[1]"}), "no label"),
+        (json!({"layout": name, "net": "nope"}), "find_nets"),
+        (json!({"layout": name}), "either net"),
+        (
+            json!({"layout": name, "x": 9, "y": 9, "layer": "68/20"}),
+            "no shape",
+        ),
+        (
+            json!({"layout": name, "x": 0, "y": 0, "layer": "1/0"}),
+            "not a metal",
+        ),
+        // Agents cannot make the server open a file.
+        (
+            json!({"layout": name, "net": "q[0]", "stack": "/etc/passwd"}),
+            "no built-in layer stack",
+        ),
+    ] {
+        let err = call(&client, "trace_metal", args).await.unwrap_err();
+        assert!(err.contains(reason), "{err}");
+    }
+    client.cancel().await.unwrap();
+
+    // Without a stack or netlist, the agent names the process itself.
+    let client = serve(plain).await;
+    let mut args = json!({"layout": name, "net": "q[0]"});
+    let err = call(&client, "trace_metal", args.clone())
+        .await
+        .unwrap_err();
+    assert!(err.contains("sky130"), "{err}");
+    args["stack"] = json!("sky130");
+    let found = call(&client, "trace_metal", args).await.unwrap();
+    assert_eq!(found["total_pins"], 3);
+    assert_eq!(found.get("netlist_check"), None);
     client.cancel().await.unwrap();
 }
 

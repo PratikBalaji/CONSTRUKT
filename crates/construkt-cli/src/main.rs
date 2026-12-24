@@ -3,6 +3,7 @@
 mod compare;
 mod netlist;
 mod similar;
+mod trace;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -128,6 +129,12 @@ enum Command {
     /// Give one layout (GDSII or OASIS) and the netlist files (Verilog,
     /// SPICE, CDL).
     Compare(compare::Settings),
+    /// Follow a net through the metal of a layout: every shape it runs
+    /// through, across layers, and every cell pin it reaches.
+    ///
+    /// Needs a layer stack, which says which metals the vias join. With
+    /// netlist files too, checks the pins against the netlist.
+    Trace(trace::Settings),
     /// Run an MCP server so AI agents can query these designs.
     ///
     /// Give layouts (GDSII, OASIS) and/or netlists (Verilog, SPICE). The agent can
@@ -144,6 +151,10 @@ enum Command {
         /// Top module of the netlist design. Default: its only top module.
         #[arg(long)]
         netlist_top: Option<String>,
+        /// Which layers connect, for following nets through metal: a built-in
+        /// layer stack (sky130) or a file that describes one.
+        #[arg(long, value_name = "NAME|FILE")]
+        stack: Option<String>,
         #[command(flatten)]
         text: TextModelArgs,
     },
@@ -273,15 +284,18 @@ fn run(cli: Cli) -> Result<String, String> {
             similar::answer(&files, &question, &settings)
         }
         Command::Compare(settings) => compare::answer(&settings),
+        Command::Trace(settings) => trace::answer(&settings),
         Command::Mcp {
             files,
             top,
             netlist_top,
+            stack,
             text,
         } => {
             let options = construkt_mcp::Options {
                 layout_top: top,
                 netlist_top,
+                stack,
                 text_model: text.paths()?,
             };
             serve(&files, &options)

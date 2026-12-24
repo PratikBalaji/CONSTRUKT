@@ -13,6 +13,10 @@
 //!   and pins are nets. [`net_labels`] finds the labels of a netlist net,
 //!   giving its position on the chip, and [`compare`] reports how many top
 //!   labels name a net.
+//! - **Metal.** From a label (or any point), [`trace`] follows a net from
+//!   shape to touching shape and through the vias between layers, given a
+//!   [`Stack`] that says which layers connect. [`trace_net`] then compares
+//!   the cell pins it reached with the ones the netlist lists.
 //!
 //! ```
 //! use construkt_core::{Layer, Point};
@@ -50,6 +54,15 @@
 //! let found = construkt_xref::net_labels(&index, &graph, a, true, 10);
 //! assert_eq!(found.hits[0].shape.bbox.min(), Point::new(5, 5));
 //! ```
+
+mod stack;
+mod trace;
+
+pub use stack::{Part, Stack, StackError};
+pub use trace::{
+    trace, trace_labeled, trace_net, NetTrace, PinCheck, PinCount, ReachedPin, Start, Trace,
+    TraceError, TraceLimits, TracedShape,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::ControlFlow;
