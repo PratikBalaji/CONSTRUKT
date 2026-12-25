@@ -1,23 +1,18 @@
 //! `construkt search`: likeness, location and wiring in one question.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
 
 use construkt_embed::cell_fingerprints;
-use construkt_graph::Connectivity;
-use construkt_index::LayoutIndex;
-use construkt_netlist::Format;
 use construkt_search::{search, Design, Found, Like, Query, SearchLimits};
-use construkt_xref::{Links, Stack};
 
-use crate::{load, parse_region, show_rect, single_top, to_db_rect};
+use crate::inputs::Inputs;
+use crate::{parse_region, show_rect, to_db_rect};
 
 /// What to search for.
 #[derive(clap::Args)]
 pub struct Settings {
-    /// The layout and, optionally, its netlist files.
-    #[arg(required = true)]
-    files: Vec<PathBuf>,
+    #[command(flatten)]
+    inputs: Inputs,
     /// Best matches first: cells shaped like this layout cell.
     #[arg(long, group = "like")]
     like_cell: Option<String>,
@@ -35,16 +30,6 @@ pub struct Settings {
     /// Only cells with a pin on this net. Needs --stack.
     #[arg(long)]
     net: Option<String>,
-    /// Which layers connect: a built-in layer stack (sky130) or a file that
-    /// describes one.
-    #[arg(long, value_name = "NAME|FILE")]
-    stack: Option<String>,
-    /// Top cell of the layout. Default: its only top cell.
-    #[arg(long)]
-    top: Option<String>,
-    /// Top module of the netlist. Default: its only top module.
-    #[arg(long)]
-    netlist_top: Option<String>,
     /// For --like-instance: ignore nets with more pins than this (power, clocks).
     #[arg(long, default_value_t = 50)]
     max_fanout: usize,
@@ -55,33 +40,9 @@ pub struct Settings {
 
 /// Runs one search and describes the results.
 pub fn answer(s: &Settings) -> Result<String, String> {
-    let (netlists, layouts): (Vec<&PathBuf>, Vec<&PathBuf>) =
-        s.files.iter().partition(|p| Format::from_path(p).is_some());
-    let [layout] = layouts[..] else {
-        return Err(format!(
-            "give exactly one layout file (GDSII or OASIS); got {}",
-            layouts.len()
-        ));
-    };
-    let stack = s.stack.as_deref().map(Stack::load).transpose();
-    let stack = stack.map_err(|e| e.to_string())?;
-    let library = load(layout)?;
-    let top = match &s.top {
-        Some(name) => name.clone(),
-        None => single_top(&library)?,
-    };
-    let index = LayoutIndex::build(&library, &top).map_err(|e| e.to_string())?;
-    let graph = if netlists.is_empty() {
-        None
-    } else {
-        let design = construkt_netlist::read_design(&netlists).map_err(|e| e.to_string())?;
-        let top = s.netlist_top.as_deref();
-        Some(Connectivity::build(&design, top).map_err(|e| e.to_string())?)
-    };
-    let links = graph
-        .as_ref()
-        .zip(stack.as_ref())
-        .map(|(graph, stack)| Links::build(&index, graph, stack));
+    let loaded = s.inputs.load()?;
+    let layout = loaded.layout.as_ref();
+    let layout = layout.ok_or("give a layout file (GDSII or OASIS)")?;
 
     let like = if let Some(cell) = &s.like_cell {
         Some(Like::Cell(cell.clone()))
@@ -95,16 +56,16 @@ pub fn answer(s: &Settings) -> Result<String, String> {
     };
     let query = Query {
         like,
-        region: s.region.map(|r| to_db_rect(r, library.units)),
+        region: s.region.map(|r| to_db_rect(r, layout.library.units)),
         net: s.net.clone(),
     };
-    let fingerprints = cell_fingerprints(&library);
+    let fingerprints = cell_fingerprints(&layout.library);
     let design = Design {
-        index: &index,
+        index: &layout.index,
         fingerprints: &fingerprints,
-        stack: stack.as_ref(),
-        graph: graph.as_ref(),
-        links: links.as_ref(),
+        stack: loaded.stack.as_ref(),
+        graph: loaded.graph.as_ref(),
+        links: loaded.links.as_ref(),
     };
     let results =
         search(&design, &query, SearchLimits::results(s.limit)).map_err(|e| e.to_string())?;

@@ -87,6 +87,26 @@ pub struct FoundCell {
 }
 
 impl Server {
+    /// Which placed cell is which netlist instance, if there is a netlist
+    /// and a layer stack to tell. Worked out once.
+    pub(crate) fn links(
+        &self,
+        layout_name: &str,
+        layout: &Layout,
+        stack: Option<&Stack>,
+        stack_name: Option<&str>,
+    ) -> Option<Arc<Links>> {
+        let graph = &self.design.as_deref()?.graph;
+        let stack = stack?;
+        let key = (layout_name.to_owned(), stack_name.map(str::to_owned));
+        // A panic elsewhere cannot leave a half-made entry behind.
+        let mut cache = self.links.lock().unwrap_or_else(PoisonError::into_inner);
+        let links = cache
+            .entry(key)
+            .or_insert_with(|| Arc::new(Links::build(&layout.index, graph, stack)));
+        Some(Arc::clone(links))
+    }
+
     /// What there is to search in `layout`, handed to `ask`.
     pub(crate) fn with_design<T>(
         &self,
@@ -96,21 +116,12 @@ impl Server {
         stack_name: Option<&str>,
         ask: impl FnOnce(&construkt_search::Design<'_>) -> T,
     ) -> T {
-        let graph = self.design.as_deref().map(|d| &d.graph);
-        let links = graph.zip(stack).map(|(graph, stack)| {
-            let key = (layout_name.to_owned(), stack_name.map(str::to_owned));
-            // A panic elsewhere cannot leave a half-made entry behind.
-            let mut cache = self.links.lock().unwrap_or_else(PoisonError::into_inner);
-            let links = cache
-                .entry(key)
-                .or_insert_with(|| Arc::new(Links::build(&layout.index, graph, stack)));
-            Arc::clone(links)
-        });
+        let links = self.links(layout_name, layout, stack, stack_name);
         ask(&construkt_search::Design {
             index: &layout.index,
             fingerprints: &layout.fingerprints,
             stack,
-            graph,
+            graph: self.design.as_deref().map(|d| &d.graph),
             links: links.as_deref(),
         })
     }

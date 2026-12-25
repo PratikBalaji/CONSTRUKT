@@ -81,6 +81,10 @@ cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-search 
 "$PY" xref/links.py "$GDS/user_proj_example.gds" "$DEF" "$WORK/links.tsv"
 "$PY" search/check.py "$REPO" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" "$DEF"
 
+echo "== Every cited source, looked up with other tools"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-answer --example batch_ask
+"$PY" answer/citations.py "$REPO" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" "$DEF"
+
 echo "== Look-alike search: does each cell find its other drive strengths?"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
 FAM="$REPO/target/release/examples/families"

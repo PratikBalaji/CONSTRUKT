@@ -67,6 +67,7 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 
 | Tool | Inputs | Returns |
 | --- | --- | --- |
+| `gather_facts` | exactly one of `net`, `instance`, `cell`, `at`, `region`, or `from` with `to`; optional `layout`, `layers`, `stack`, `max_fanout`, `limit` | Everything known about it from layout and netlist together, as single facts. Each has a `cite` text to quote and the same `source` in parts: file, line, instance, cell, instance path, layer, box, net |
 | `list_layouts` | none | Each loaded layout's name, file, top cell, units, bounds, shape and label counts, and items per layer |
 | `list_cells` | `layout`, optional `name_contains`, `limit` | Cells with element and reference counts |
 | `describe_cell` | `layout`, `cell` | Shapes per layer, labels, child cells (with copy counts), parent cells |
@@ -90,7 +91,7 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 
 `query_region` and `find_labels` report a `total` and stop counting at 100,000 matches, so a question about a whole chip answers quickly. When that happens, `complete` is `false`: ask about a smaller region or fewer layers. `trace_metal` does the same after 100,000 shapes, which happens on the power nets of large chips.
 
-All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools and `search_design`). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
+All tools return structured JSON, are marked read-only, and cap results at 1,000 items (100 by default, 10 for the look-alike tools and `search_design`, 30 for `gather_facts`). Each lookup response includes the total so the agent knows when there are more. The look-alike tools use built-in design fingerprints: no AI model and no network (see [how it works, step 5](how-it-works.md#step-5-build-the-catalog-embeddings)).
 
 The first `search_design` call with a netlist and a layer stack also works out which placed cell is which netlist instance. That takes under a second on the Caravel example and longer on bigger chips. Later calls reuse the result. A search without a net looks at up to 5 million placed cells; if it stops there, `complete` is `false` and a smaller `region` gives a full answer.
 

@@ -90,6 +90,7 @@ async fn advertises_read_only_tools() {
             "find_labels",
             "find_nets",
             "fuzzy_find",
+            "gather_facts",
             "list_cells",
             "list_layouts",
             "locate_net",
@@ -566,6 +567,91 @@ async fn searches_by_likeness_location_and_wiring() {
     .await
     .unwrap_err();
     assert!(err.contains("sky130"), "{err}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn gathers_facts_with_sources() {
+    let layout = wired_layout("facts");
+    let mut files = vec![layout.clone()];
+    files.extend(netlist_fixtures());
+    let options = construkt_mcp::Options {
+        stack: Some("sky130".to_owned()),
+        ..construkt_mcp::Options::default()
+    };
+    let server = construkt_mcp::load(&files, &options).unwrap();
+    let netlist_only =
+        construkt_mcp::load(&netlist_fixtures(), &construkt_mcp::Options::default()).unwrap();
+    std::fs::remove_file(&layout).unwrap();
+    let file = layout.file_name().unwrap().to_string_lossy().into_owned();
+
+    let client = serve(server).await;
+    // The only layout does not have to be named.
+    let found = call(
+        &client,
+        "gather_facts",
+        json!({"at": [0.5, 0.05], "layers": ["68/20"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["total"], 1);
+    let fact = &found["facts"][0];
+    assert_eq!(fact["fact"], "a polygon on met1 is here, part of net q[0]");
+    assert_eq!(
+        fact["source"],
+        json!({
+            "file": file,
+            "cell": "wired",
+            "instance_path": "wired",
+            "layer": "68/20",
+            "bbox": [0.0, 0.04, 2.1, 0.06],
+            "net": "q[0]",
+        })
+    );
+    let cite = fact["cite"].as_str().unwrap();
+    assert!(
+        cite.starts_with(&file) && cite.ends_with("net q[0]"),
+        "{cite}"
+    );
+
+    let found = call(&client, "gather_facts", json!({"instance": "_1_"}))
+        .await
+        .unwrap();
+    // The cited line really holds the instance.
+    let source = &found["facts"][0]["source"];
+    let text = std::fs::read_to_string(&netlist_fixtures()[0]).unwrap();
+    let line = usize::try_from(source["line"].as_u64().unwrap()).unwrap();
+    assert_eq!(source["file"], "counter.v");
+    assert!(text.lines().nth(line - 1).unwrap().contains(" _1_ "));
+
+    for (args, reason) in [
+        (json!({}), "exactly one subject"),
+        (json!({"net": "clk", "cell": "x"}), "exactly one subject"),
+        (json!({"from": "_1_"}), "go together"),
+        (json!({"at": [0, 0], "region": [0, 0, 1, 1]}), "not both"),
+        (json!({"at": [0, 0], "layers": ["met1"]}), "invalid layer"),
+        (json!({"net": "nope"}), "fuzzy_find"),
+        (json!({"net": "clk", "layout": "nope"}), "unknown layout"),
+        (json!({"net": "clk", "stack": "/etc/passwd"}), "no built-in"),
+    ] {
+        let err = call(&client, "gather_facts", args).await.unwrap_err();
+        assert!(err.contains(reason), "{err}");
+    }
+    client.cancel().await.unwrap();
+
+    let client = serve(netlist_only).await;
+    let found = call(
+        &client,
+        "gather_facts",
+        json!({"from": "_1_", "to": "q_reg_1_"}),
+    )
+    .await
+    .unwrap();
+    assert!(found["total"].as_u64().unwrap() >= 2, "{found}");
+    let err = call(&client, "gather_facts", json!({"at": [0, 0]}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("no layout is loaded"), "{err}");
     client.cancel().await.unwrap();
 }
 

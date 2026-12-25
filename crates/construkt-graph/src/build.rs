@@ -8,6 +8,7 @@ use construkt_netlist::{Direction, Instance, Module, Netlist, Pin};
 
 use crate::{
     BuildLimits, Connectivity, GraphError, InstId, Leaf, Net, NetId, PinNet, PinRef, TopPort,
+    Written,
 };
 
 pub(crate) fn build(
@@ -44,7 +45,17 @@ pub(crate) fn build(
         }
     }
     builder.expand(top, "", bindings, 0)?;
-    Ok(builder.finish(&top.name, ports))
+    Ok(Connectivity {
+        files: netlist.files.clone(),
+        ..builder.finish(top, ports)
+    })
+}
+
+fn written(module: &Module, line: usize) -> Written {
+    Written {
+        file: module.file.and_then(|f| u16::try_from(f).ok()),
+        line: u32::try_from(line).unwrap_or(u32::MAX),
+    }
 }
 
 /// A definition with nothing inside is a black-box cell: a leaf.
@@ -85,8 +96,9 @@ fn choose_top<'a>(
 /// A raw net before merging: an index into `Builder::parent`.
 type Raw = u32;
 
-/// A leaf before merging: path, master, and (pin, direction, raw net).
-type RawLeaf<'a> = (String, &'a str, Vec<(String, Direction, Raw)>);
+/// A leaf before merging: path, master, (pin, direction, raw net), and where
+/// it is written.
+type RawLeaf<'a> = (String, &'a str, Vec<(String, Direction, Raw)>, Written);
 
 struct Builder<'a> {
     defs: HashMap<&'a str, &'a Module>,
@@ -240,14 +252,15 @@ impl<'a> Builder<'a> {
                             )
                         })
                         .collect();
-                    self.leaves.push((path, &instance.master, pins));
+                    let written = written(module, instance.line);
+                    self.leaves.push((path, &instance.master, pins, written));
                 }
             }
         }
         Ok(())
     }
 
-    fn finish(mut self, top: &str, ports: Vec<(String, Direction, Raw)>) -> Connectivity {
+    fn finish(mut self, top: &Module, ports: Vec<(String, Direction, Raw)>) -> Connectivity {
         // Number the merged nets in order of their oldest member.
         let mut net_of_root: HashMap<Raw, NetId> = HashMap::new();
         let mut net_of_raw = Vec::with_capacity(self.parent.len());
@@ -302,7 +315,7 @@ impl<'a> Builder<'a> {
             .leaves
             .into_iter()
             .zip(0..)
-            .map(|((path, master, pins), id)| {
+            .map(|((path, master, pins, written), id)| {
                 let id = InstId(id);
                 let path: Arc<str> = Arc::from(path);
                 instance_paths.entry(Arc::clone(&path)).or_insert(id);
@@ -326,6 +339,7 @@ impl<'a> Builder<'a> {
                     path,
                     master: intern(master),
                     pins,
+                    written,
                 }
             })
             .collect();
@@ -340,7 +354,9 @@ impl<'a> Builder<'a> {
             .collect();
 
         Connectivity {
-            top: top.to_owned(),
+            top: top.name.clone(),
+            top_written: written(top, top.line),
+            files: Vec::new(),
             instances,
             nets,
             ports,

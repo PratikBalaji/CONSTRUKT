@@ -32,15 +32,9 @@ def read_stack(path):
     return metals, vias
 
 
-def main():
-    stack_file, layout_file, traced_file = sys.argv[1:]
-    metals, vias = read_stack(stack_file)
-    layout = kdb.Layout()
-    layout.read(layout_file)
-    top = layout.top_cell()
-
-    started = time.time()
-    l2n = kdb.LayoutToNetlist(kdb.RecursiveShapeIterator(layout, top, []))
+def extract(layout, metals, vias):
+    """Lets KLayout join the layout's shapes into nets."""
+    l2n = kdb.LayoutToNetlist(kdb.RecursiveShapeIterator(layout, layout.top_cell(), []))
     regions = {}
     for name, (layer, datatype) in [*metals.items(), *((n, v[0]) for n, v in vias.items())]:
         regions[name] = l2n.make_polygon_layer(layout.layer(layer, datatype), name)
@@ -49,6 +43,17 @@ def main():
         for metal in joins:
             l2n.connect(regions[name], regions[metal])
     l2n.extract_netlist()
+    return l2n, regions
+
+
+def main():
+    stack_file, layout_file, traced_file = sys.argv[1:]
+    metals, vias = read_stack(stack_file)
+    layout = kdb.Layout()
+    layout.read(layout_file)
+
+    started = time.time()
+    l2n, regions = extract(layout, metals, vias)
     print(f"KLayout extracted the layout in {time.time() - started:.1f} s")
 
     names = {layer: n for n, layer in metals.items()}

@@ -77,6 +77,25 @@ pub struct Leaf {
     pub master: Arc<str>,
     /// Its connected pins.
     pub pins: Vec<PinNet>,
+    /// Where a netlist file places it. See [`Connectivity::source`].
+    pub(crate) written: Written,
+}
+
+/// A line of one of [`Connectivity::files`], kept small because every leaf
+/// has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) file: Option<u16>,
+    pub(crate) line: u32,
+}
+
+/// Where something is written in a netlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceLine<'a> {
+    /// The file, as in [`Netlist::files`].
+    pub file: &'a str,
+    /// 1-based line.
+    pub line: u32,
 }
 
 /// One pin of a leaf and the net on it.
@@ -205,6 +224,8 @@ pub struct Connectivity {
     instances: Vec<Leaf>,
     nets: Vec<Net>,
     ports: Vec<TopPort>,
+    files: Vec<String>,
+    top_written: Written,
     /// Lookups by name. The keys share their text with the nets and
     /// instances, so they cost no extra copy of each name.
     net_names: HashMap<Arc<str>, NetId>,
@@ -239,6 +260,32 @@ impl Connectivity {
     #[must_use]
     pub fn top(&self) -> &str {
         &self.top
+    }
+
+    /// The line that places an instance. An instance inside a module that is
+    /// used many times shares its line with its copies. `None` if the
+    /// netlist was not read from a file.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` came from another graph.
+    #[must_use]
+    pub fn source(&self, id: InstId) -> Option<SourceLine<'_>> {
+        self.source_line(self.instance(id).written)
+    }
+
+    /// The line that defines the top module, and with it the chip's pins.
+    #[must_use]
+    pub fn top_source(&self) -> Option<SourceLine<'_>> {
+        self.source_line(self.top_written)
+    }
+
+    fn source_line(&self, written: Written) -> Option<SourceLine<'_>> {
+        let file = self.files.get(usize::from(written.file?))?;
+        Some(SourceLine {
+            file,
+            line: written.line,
+        })
     }
 
     /// All leaf instances.

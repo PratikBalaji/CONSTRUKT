@@ -243,9 +243,34 @@ You can ask for cells like a layout cell (`--like-cell`), like one particular pa
 
 ## Step 8: Answer, with sources
 
-**What it does:** Hands the verified facts to a large language model (*LLM*), which writes a clear answer. Every answer points back to exactly where it came from: which block, which layer, which coordinates, which wire.
+**What it does:** Takes one question and gathers what all the helpers know about it, as a list of facts. Every fact is one plain sentence with one *citation*: either a line of the netlist file, or a place in the layout (which cell, which layer, which coordinates), plus the wire it is about.
 
 **Why it matters:** An answer you can't check isn't useful in chip design. Citations let an engineer jump straight to the spot in their own tools and confirm it.
+
+**In the code:** `construkt-answer`.
+
+**Status: working.** Ask about a wire, a part, a cell type, a spot on the chip, or how two parts are connected:
+
+```sh
+construkt ask chip.gds chip.v --stack sky130 --net 'io_out[3]'     # a wire
+construkt ask chip.gds chip.v --stack sky130 --instance output84   # one part of the netlist
+construkt ask chip.gds chip.v --stack sky130 --cell sky130_fd_sc_hd__nand2_1
+construkt ask chip.gds chip.v --stack sky130 --at 2790,771.4       # what is here?
+construkt ask chip.v --path _159_ output84                         # how are these linked?
+```
+
+```text
+[3] pin output84.X is on net io_out[3]
+     chip.v:1812375, instance output84, cell sky130_fd_sc_hd__buf_12, net io_out[3]
+[4] the label "io_out[3]" is here
+     chip.gds, cell user_proj_example, at user_proj_example, layer 70/5, (2798, 771.46), net io_out[3]
+```
+
+You can open line 1,812,375 of `chip.v`, or go to (2798, 771.46) in a layout viewer, and see for yourself.
+
+**Who writes the answer?** CONSTRUKT doesn't use an AI model for this. It only states facts it has looked up. If an AI assistant asked the question (see the next section), it writes the explanation in its own words and quotes the citations.
+
+**It says what it doesn't know.** If a file is missing, a wire is too big to follow, or two parts can't be told apart, the answer ends with a note that says so.
 
 ---
 
@@ -255,7 +280,7 @@ You can ask for cells like a layout cell (`--like-cell`), like one particular pa
 
 **Why it matters:** An AI model can't open a chip file and "see" it accurately. With this plug-in it doesn't need to: it asks CONSTRUKT precise questions and gets precise answers back, complete with addresses it can quote. The AI does the explaining, and CONSTRUKT supplies the facts. Because the AI runs on your side, CONSTRUKT itself never pays for or calls any AI service.
 
-**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are nineteen questions it can ask today: five about the layout, six about the wiring, three that line the layout up with the wiring (including following a wire through its metal), one that combines likeness, location and wiring, and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
+**How it works, simply:** MCP is a standard "plug" shape that most AI assistants accept. Your assistant starts `construkt mcp chip.gds` in the background and sends it small typed questions, for example "list the layouts," "what touches this box on this layer," or "where is the label VDD." CONSTRUKT answers in a structured format the assistant understands. There are twenty questions it can ask today: one that gathers everything about a wire, part or place with a citation for each fact, five about the layout, six about the wiring, three that line the layout up with the wiring (including following a wire through its metal), one that combines likeness, location and wiring, and four for finding look-alikes and loosely matching names (see [the tool list](mcp.md#tools)). With the optional text model there is one more, for searching by meaning.
 
 **Status: working.** Setup takes one command. See [docs/mcp.md](mcp.md).
 
@@ -272,6 +297,8 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 6. **A second opinion on following wires.** On a real SKY130 layout we followed all 541 labeled signal wires through their metal and had KLayout, a separate layout tool, do the same. The metal was identical every time. We also started from every cell pin, and the groups of pins we found matched the netlist for all 758 signal wires.
 
 7. **Combined questions, checked against the chip's own records.** The tool that laid out the chip also wrote down where it put every part, by name. CONSTRUKT doesn't read that file, which makes it a good answer key. All 771 cells that CONSTRUKT matched to a netlist part were the right ones, and 1,000 random searches mixing likeness, area and wire returned exactly the right cells.
+
+8. **Every citation, looked up.** We asked 1,515 questions and went to each of the 16,701 sources that the answers named, using other tools. Every fact was true at the place it pointed to.
 
 ## Keeping it safe
 
@@ -292,4 +319,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-Steps 1 (reading layouts and netlists), 3 (the map), 4 (the wiring diagram, including following wires through the layout's metal) 5 (the catalog), 6 and 7 (searches that combine them) work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is step 8, answers that carry their sources in a consistent form. See the [roadmap in the main README](../README.md#roadmap).
+All eight steps work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is testing how well an AI agent answers wiring questions with these tools. See the [roadmap in the main README](../README.md#roadmap).

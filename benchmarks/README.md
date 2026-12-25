@@ -188,12 +188,29 @@ The place-and-route tool that drew the Caravel example also wrote a DEF file, wh
 - Of the 1,464 instances on signal nets, 693 stay unmatched. All are antenna diodes with an identical twin on the same net, which wiring cannot tell apart. The other 485,703 instances are cells such as filler, which touch only power.
 - This checks which cells are returned, not whether the most similar one comes first. How good the likeness scores are is benchmark 5.
 
+## 11. Every cited source, looked up
+
+An answer from `construkt ask` (or the `gather_facts` agent tool) is a list of facts, and each fact names one source. [`answer/citations.py`](answer/citations.py) asks 1,515 questions about the Caravel example, goes to every source with other tools, and checks that the fact is true there. The questions cover all 758 signal nets and all 57 cell types, plus random instances, points and connections.
+
+- **Netlist lines** are read as plain text: is that instance on that line, with that net on that pin?
+- **Shapes and labels** are looked up in KLayout: is there a shape on that layer with exactly that box, in that cell? KLayout also works out by itself which net each shape belongs to.
+- **Placed cells** are compared with the DEF file from section 10, which CONSTRUKT never reads.
+
+| Check | Result |
+| --- | --- |
+| Facts confirmed at the source they cite | **16,701 / 16,701** (5,916 in the netlist, 10,785 in the layout) |
+| Time per question, median | about 1 ms |
+
+To test the check itself, we made the line, box or net of 9,778 facts slightly wrong. It caught every one.
+
+**Honest limits:** this checks that what CONSTRUKT says is true, not that it says everything. For example, power nets are too large to follow by default. Their metal is reported as unknown, with a note.
+
 ## Reproducing
 
 ```sh
 # optional: also run benchmark 6
 export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/libonnxruntime.so
-./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, combined search, look-alike search (needs Rust, Python 3, git)
+./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, combined search, cited sources, look-alike search (needs Rust, Python 3, git)
 ```
 
 The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.
