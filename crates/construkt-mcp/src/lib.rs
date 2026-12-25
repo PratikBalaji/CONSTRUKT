@@ -7,6 +7,12 @@
 //! files together form one design. All tools are read-only and results are
 //! capped in size.
 //!
+//! The tool to start with:
+//!
+//! | Tool | What it answers |
+//! | --- | --- |
+//! | `gather_facts` | Everything known about one net, instance, cell, place or connection, each fact with its source |
+//!
 //! Layout tools:
 //!
 //! | Tool | What it answers |
@@ -52,6 +58,7 @@
 //! | --- | --- |
 //! | `search_by_meaning` | Cells, modules and document passages that match a plain-language description |
 
+mod answer_tools;
 #[cfg(feature = "text-model")]
 mod meaning_tools;
 mod netlist_tools;

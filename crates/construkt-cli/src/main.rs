@@ -1,6 +1,8 @@
 //! The `construkt` command line tool.
 
+mod ask;
 mod compare;
+mod inputs;
 mod netlist;
 mod search;
 mod similar;
@@ -143,6 +145,12 @@ enum Command {
     /// the order. Give at least one condition. With netlist files and a
     /// layer stack, results also show which netlist instance each cell is.
     Search(search::Settings),
+    /// Ask one question and get facts that each name their source: a line of
+    /// the netlist, or a cell, layer and position in the layout.
+    ///
+    /// Give any layout and netlist files. With both and a layer stack, the
+    /// answer combines them.
+    Ask(ask::Settings),
     /// Run an MCP server so AI agents can query these designs.
     ///
     /// Give layouts (GDSII, OASIS) and/or netlists (Verilog, SPICE). The agent can
@@ -293,6 +301,7 @@ fn run(cli: Cli) -> Result<String, String> {
         }
         Command::Compare(settings) => compare::answer(&settings),
         Command::Trace(settings) => trace::answer(&settings),
+        Command::Ask(settings) => ask::answer(&settings),
         Command::Search(settings) => search::answer(&settings),
         Command::Mcp {
             files,

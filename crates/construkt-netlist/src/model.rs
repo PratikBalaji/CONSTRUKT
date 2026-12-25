@@ -11,6 +11,9 @@ pub struct Netlist {
     /// Net names that mean the same wire everywhere in the design, such as
     /// SPICE ground `0` and nets named by `.global`.
     pub globals: Vec<String>,
+    /// The files the definitions came from, as given to
+    /// [`read_design`](crate::read_design). Empty for parsed text.
+    pub files: Vec<String>,
 }
 
 /// The most warnings kept per netlist; later ones are only counted.
@@ -26,7 +29,12 @@ impl Netlist {
     /// Adds the definitions and warnings of `other`, for designs split
     /// across files (for example a Verilog top level plus SPICE cells).
     pub fn extend(&mut self, other: Netlist) {
-        self.modules.extend(other.modules);
+        let before = self.files.len();
+        self.files.extend(other.files);
+        self.modules.extend(other.modules.into_iter().map(|mut m| {
+            m.file = m.file.map(|file| file + before);
+            m
+        }));
         for g in other.globals {
             if !self.globals.contains(&g) {
                 self.globals.push(g);
@@ -79,6 +87,8 @@ pub struct Module {
     pub aliases: Vec<(String, String)>,
     /// 1-based line of the definition.
     pub line: usize,
+    /// Which of [`Netlist::files`] it is in, if it was read from a file.
+    pub file: Option<usize>,
 }
 
 impl Module {
@@ -91,6 +101,7 @@ impl Module {
             instances: Vec::new(),
             aliases: Vec::new(),
             line,
+            file: None,
         }
     }
 

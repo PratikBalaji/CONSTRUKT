@@ -2,6 +2,8 @@
 
 **Cell:** A reusable building block in a chip layout, such as a single logic gate or memory bit. Cells can contain other cells.
 
+**Citation:** Where a fact comes from, so that you can check it yourself. In CONSTRUKT it is a line of a netlist file, or a cell, layer and position in a layout file.
+
 **CDL:** A flavor of SPICE used by chip-design tools to describe cells transistor by transistor. It can also say which pins are inputs and outputs.
 
 **Driver:** The pin that sends a signal onto a net (an output). The other pins on the net only receive it.

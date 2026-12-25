@@ -70,6 +70,23 @@ impl Default for Units {
     }
 }
 
+impl Units {
+    /// A length in user units, rounded to the database grid so that it
+    /// prints as 1.38 and not 1.3800000000000001.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn to_user(&self, value: i64) -> f64 {
+        let step = self.user_units_per_db_unit;
+        let decimals = if step > 0.0 && step < 1.0 {
+            (-step.log10()).ceil().min(12.0)
+        } else {
+            0.0
+        };
+        let scale = 10f64.powf(decimals);
+        (value as f64 * step * scale).round() / scale
+    }
+}
+
 /// A named, reusable block of geometry (a GDSII "structure").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {

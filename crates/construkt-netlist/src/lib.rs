@@ -126,10 +126,14 @@ pub fn read_design<P: AsRef<Path>>(paths: &[P]) -> Result<Netlist> {
     let mut design = Netlist::default();
     for (path, format) in paths.iter().zip(formats) {
         let path = path.as_ref();
-        let part = read_file(path).map_err(|e| Error::InFile {
+        let mut part = read_file(path).map_err(|e| Error::InFile {
             path: path.to_path_buf(),
             source: Box::new(e),
         })?;
+        part.files = vec![path.to_string_lossy().into_owned()];
+        for module in &mut part.modules {
+            module.file = Some(0);
+        }
         if has_verilog && format == Some(Format::Spice) {
             design.extend(part.into_black_boxes());
         } else {

@@ -11,6 +11,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+construkt-answer = { path = "../construkt-answer" }
 construkt-core = { path = "../construkt-core" }
 construkt-embed = { path = "../construkt-embed" }
 construkt-gds = { path = "../construkt-gds" }

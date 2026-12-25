@@ -54,6 +54,7 @@ Early but real: the GDSII and OASIS readers, the exact geometry index, the Veril
 | `construkt-embed` | Design fingerprints: look-alike cells, modules and instances, fuzzy name search |
 | `construkt-xref` | Links layout and netlist: per-cell-type count check, net labels, following nets through metal and vias, matching netlist instances with placed cells |
 | `construkt-search` | Hybrid search: likeness, location and wiring in one question |
+| `construkt-answer` | Answers to one question as facts, each with its source (file and line, or cell, layer and coordinates) |
 | `construkt-text` | Optional local text model: search cells, modules and documents by meaning (off by default) |
 | `construkt-mcp` | MCP server exposing read-only layout and netlist tools to AI agents |
 | `construkt-cli` | `construkt` command line tool (`info`, `query`, `netlist`, `similar`, `compare`, `trace`, `search`, `mcp`) |
@@ -73,6 +74,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | Following nets through metal on the same layout | **541 / 541** nets cover exactly the metal KLayout finds, and **758 / 758** signal nets reach exactly the netlist's cell pins |
 | Which placed cell is which netlist instance, from wiring alone | **771 / 771** matches confirmed by the design's placement file |
 | Combined searches (likeness + region + net) vs. the design's own records | **1,000 / 1,000** return exactly the right cells |
+| Every source cited in 1,515 answers, looked up with other tools | **16,701 / 16,701** facts are true where they point |
 | Look-alike search: does each SKY130 cell find its other drive strengths? | in top 5 for **85–94%** of cells (random: under 1%), no AI model |
 | Optional text model: find a SKY130 cell from its one-line description | top 5 for **25%** (fuzzy names: 16%, random: about 3%) |
 
@@ -83,7 +85,7 @@ cargo install --git https://github.com/PratikBalaji/CONSTRUKT construkt-cli
 claude mcp add construkt -- construkt mcp /abs/chip.gds /abs/chip.v /abs/cells/*.cdl --stack sky130
 ```
 
-Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* *"what drives net n42, and how does it reach the output register?"* or *"which metal does wb_clk_i run through?"*. It can also combine them: *"which cells like this buffer sit in this corner, on net n42?"*. (`--stack` names the chip's manufacturing process, and is only needed for following metal.) Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list. To let it search your specs and the design by meaning, see [Search by meaning](docs/text-model.md).
+Then ask your agent things like *"which shapes on 68/20 touch (1.5 µm, 4 µm)?"*, *"where is the VDD label?"* *"what drives net n42, and how does it reach the output register?"* or *"which metal does wb_clk_i run through?"*. It can also combine them: *"which cells like this buffer sit in this corner, on net n42?"*. Every fact can come with its source, such as `chip.v:1812375` or a cell, layer and position in the layout. (`--stack` names the chip's manufacturing process, and is only needed for following metal.) Setup for Claude Desktop, Cursor and other clients, plus the tool reference, is in [docs/mcp.md](docs/mcp.md). It runs locally, is read-only, and only sees the files you list. To let it search your specs and the design by meaning, see [Search by meaning](docs/text-model.md).
 
 ## Getting started
 
@@ -100,6 +102,9 @@ cargo run -p construkt-cli -- query crates/construkt-gds/tests/fixtures/gdstk_in
 
 # What is on wire q[0] of a small counter netlist?
 cargo run -p construkt-cli -- netlist crates/construkt-mcp/tests/fixtures/counter.v crates/construkt-mcp/tests/fixtures/cells.cdl --net 'q[0]'
+
+# Everything known about cell _1_, with the source of each fact
+cargo run -p construkt-cli -- ask crates/construkt-mcp/tests/fixtures/counter.v crates/construkt-mcp/tests/fixtures/cells.cdl --instance _1_
 
 # Which cells are wired like the register q_reg_0_?
 cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counter.v --instance q_reg_0_
@@ -118,7 +123,7 @@ cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counte
 3. ~~Structural Verilog / SPICE netlist parser and connectivity graph~~ ✅
 4. ~~Layout-to-netlist cross-references: cell-type count check, net labels, and following each net through its metal shapes~~ ✅
 5. ~~Embedding pipeline and hybrid retrieval (vector + spatial + graph): built-in fingerprints, an optional local text model ([search by meaning](docs/text-model.md)), and one search that combines all three~~ ✅
-6. LLM-facing query API that cites source coordinates
+6. ~~LLM-facing query API that cites source coordinates: ask one question, get facts that each name their file, line or place, layer, coordinates and net~~ ✅
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
 8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout and netlist; agent netlist questions to follow
 9. ~~OASIS reader~~ ✅

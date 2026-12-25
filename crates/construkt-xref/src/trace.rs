@@ -287,6 +287,28 @@ pub struct NetTrace<'a> {
     pub pins: PinCheck,
 }
 
+impl<'a> NetTrace<'a> {
+    /// Compares metal that was followed from somewhere on `net` with what
+    /// the netlist says about that net.
+    #[must_use]
+    pub fn check(trace: Trace<'a>, graph: &Connectivity, net: NetId) -> Self {
+        let mut also_named: Vec<NetId> = trace
+            .names()
+            .into_iter()
+            .filter_map(|name| graph.net_id(name))
+            .filter(|&other| other != net)
+            .collect();
+        also_named.sort_unstable();
+        also_named.dedup();
+        let pins = check_pins(&trace, graph, net);
+        Self {
+            trace,
+            also_named,
+            pins,
+        }
+    }
+}
+
 /// Cell pins on a net, in the layout and in the netlist.
 ///
 /// A layout does not record the netlist's instance names, so pins are
@@ -411,20 +433,7 @@ pub fn trace_net<'a>(
         .chain(n.aliases.iter().map(|a| &**a))
         .collect();
     let trace = trace_labeled(index, stack, &names, limits)?;
-    let mut also_named: Vec<NetId> = trace
-        .names()
-        .into_iter()
-        .filter_map(|name| graph.net_id(name))
-        .filter(|&other| other != net)
-        .collect();
-    also_named.sort_unstable();
-    also_named.dedup();
-    let pins = check_pins(&trace, graph, net);
-    Ok(NetTrace {
-        trace,
-        also_named,
-        pins,
-    })
+    Ok(NetTrace::check(trace, graph, net))
 }
 
 fn check_pins(trace: &Trace<'_>, graph: &Connectivity, net: NetId) -> PinCheck {

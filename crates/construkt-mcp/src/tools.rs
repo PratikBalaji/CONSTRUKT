@@ -30,7 +30,9 @@ pub(crate) const MAX_SCANNED: usize = 100_000;
 
 const INSTRUCTIONS: &str = "\
 CONSTRUKT answers questions about chip designs using the original design \
-files. Layout tools (list_layouts first) give exact geometry: coordinates \
+files. Start with gather_facts: it takes one net, instance, cell, place or \
+pair of instances and returns what is known about it as facts, each with a \
+ready-made citation. The other tools go deeper. Layout tools (list_layouts first) give exact geometry: coordinates \
 are in user units, usually micrometers; layers are written LAYER/DATATYPE, \
 e.g. \"68/20\"; every shape comes with an instance path such as \
 TOP/INV#e1[3,1] (cell names from the top down, the reference element index \
@@ -47,8 +49,8 @@ compare_layout_netlist checks that they describe the same design and \
 locate_net finds where a net is labeled in the layout. trace_metal follows a \
 net from there through metal and vias, to every shape and cell pin on it. \
 search_design combines likeness, location and wiring in one question. \
-Cite paths, net names and coordinates in answers so engineers can verify \
-them.";
+In answers, give each fact its source (the cite text, or the path, net name \
+and coordinates) so engineers can verify it.";
 
 /// The MCP server: a fixed set of layouts and an optional netlist design,
 /// loaded at startup.
@@ -269,7 +271,8 @@ impl Server {
                 + Self::netlist_router()
                 + Self::similarity_router()
                 + Self::xref_router()
-                + Self::search_router(),
+                + Self::search_router()
+                + Self::answer_router(),
         }
     }
 
@@ -584,7 +587,7 @@ pub(crate) fn cap(limit: Option<usize>) -> usize {
     limit.unwrap_or(DEFAULT_RESULTS).min(MAX_RESULTS)
 }
 
-fn layer_name(layer: Layer) -> String {
+pub(crate) fn layer_name(layer: Layer) -> String {
     format!("{}/{}", layer.layer, layer.datatype)
 }
 
@@ -609,19 +612,6 @@ pub(crate) fn to_db(value: f64, units: Units) -> i64 {
     (value / units.user_units_per_db_unit).round() as i64
 }
 
-#[allow(clippy::cast_precision_loss)]
-pub(crate) fn to_user(value: i64, units: Units) -> f64 {
-    // Round to the database grid so JSON shows 1.38, not 1.3800000000000001.
-    let step = units.user_units_per_db_unit;
-    let decimals = if step > 0.0 && step < 1.0 {
-        (-step.log10()).ceil().min(12.0)
-    } else {
-        0.0
-    };
-    let scale = 10f64.powf(decimals);
-    (value as f64 * step * scale).round() / scale
-}
-
 pub(crate) fn to_db_rect([x0, y0, x1, y1]: [f64; 4], units: Units) -> Rect {
     Rect::new(
         Point::new(to_db(x0, units), to_db(y0, units)),
@@ -631,17 +621,17 @@ pub(crate) fn to_db_rect([x0, y0, x1, y1]: [f64; 4], units: Units) -> Rect {
 
 pub(crate) fn to_user_rect(r: &Rect, units: Units) -> [f64; 4] {
     [
-        to_user(r.min().x, units),
-        to_user(r.min().y, units),
-        to_user(r.max().x, units),
-        to_user(r.max().y, units),
+        units.to_user(r.min().x),
+        units.to_user(r.min().y),
+        units.to_user(r.max().x),
+        units.to_user(r.max().y),
     ]
 }
 
 pub(crate) fn shape_hit(layout: &Layout, hit: &Hit<'_>, units: Units) -> ShapeHit {
     let (kind, width, text) = match &hit.shape.geometry {
         Geometry::Polygon(_) => ("polygon", None, None),
-        Geometry::Wire { width, .. } => ("wire", Some(to_user(*width, units)), None),
+        Geometry::Wire { width, .. } => ("wire", Some(units.to_user(*width)), None),
         Geometry::Label { text, .. } => ("label", None, Some(text.clone())),
     };
     ShapeHit {
