@@ -256,6 +256,18 @@ fn slanted_wires_connect_only_what_they_touch() {
     };
     let found = trace(&index, &sky130(), &[start], TraceLimits::default());
     assert_eq!(found.shapes.len(), 2);
+
+    // The same goes for the starting point: here the wire is far away too.
+    let start_at = |x, y| {
+        let start = Start {
+            point: Point::new(x, y),
+            ..start
+        };
+        trace(&index, &sky130(), &[start], TraceLimits::default())
+    };
+    let empty = start_at(700, 50);
+    assert_eq!((empty.shapes.len(), empty.bare_starts), (0, 1));
+    assert_eq!(start_at(700, 200).shapes.len(), 1, "only the rectangle");
 }
 
 #[test]

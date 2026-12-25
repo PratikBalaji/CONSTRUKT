@@ -2,6 +2,7 @@
 
 mod compare;
 mod netlist;
+mod search;
 mod similar;
 mod trace;
 
@@ -135,6 +136,13 @@ enum Command {
     /// Needs a layer stack, which says which metals the vias join. With
     /// netlist files too, checks the pins against the netlist.
     Trace(trace::Settings),
+    /// Find placed cells by likeness, location and wiring together: "cells
+    /// like this one, in this area, on this net".
+    ///
+    /// Location and wiring decide what is in the answer; likeness decides
+    /// the order. Give at least one condition. With netlist files and a
+    /// layer stack, results also show which netlist instance each cell is.
+    Search(search::Settings),
     /// Run an MCP server so AI agents can query these designs.
     ///
     /// Give layouts (GDSII, OASIS) and/or netlists (Verilog, SPICE). The agent can
@@ -285,6 +293,7 @@ fn run(cli: Cli) -> Result<String, String> {
         }
         Command::Compare(settings) => compare::answer(&settings),
         Command::Trace(settings) => trace::answer(&settings),
+        Command::Search(settings) => search::answer(&settings),
         Command::Mcp {
             files,
             top,
@@ -378,6 +387,18 @@ fn to_user(value: i64, units: Units) -> String {
     } else {
         text
     }
+}
+
+/// A box in user units.
+fn show_rect(r: &Rect, units: Units) -> String {
+    let u = |v| to_user(v, units);
+    format!(
+        "({}, {})..({}, {})",
+        u(r.min().x),
+        u(r.min().y),
+        u(r.max().x),
+        u(r.max().y)
+    )
 }
 
 fn to_db_rect([x0, y0, x1, y1]: [f64; 4], units: Units) -> Rect {

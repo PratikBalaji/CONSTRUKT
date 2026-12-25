@@ -82,6 +82,14 @@ impl Outline {
             .any(|a| other.pieces.iter().any(|b| a.touches(b)))
     }
 
+    /// Is the point, in database units, inside the area or on its edge?
+    #[must_use]
+    pub fn contains_point(&self, point: Point) -> bool {
+        let p = double(point);
+        let point = Piece::Rect(Rect::new(p, p));
+        self.pieces.iter().any(|piece| piece.touches(&point))
+    }
+
     /// Boxes, in database units, that together contain the outline: one per
     /// wire segment, or one for a polygon. Searching each of them finds
     /// every shape that may touch this one, without searching the empty

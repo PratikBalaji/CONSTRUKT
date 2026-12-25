@@ -367,3 +367,127 @@ fn counts_copies_of_each_cell() {
     assert_eq!(index.placed_cells()[0].name, "TOP");
     assert_eq!(index.placed_cells()[0].copies, 1);
 }
+
+#[test]
+fn placements_hold_their_shapes_and_are_found_by_region() {
+    let everything = Rect::new(Point::new(-1 << 40, -1 << 40), Point::new(1 << 40, 1 << 40));
+    for seed in 0..60 {
+        let library = design(seed);
+        let index = LayoutIndex::build(&library, "TOP").unwrap();
+        for hit in index.query(everything, None) {
+            let placed = index.placed(&hit.placement).unwrap();
+            assert_eq!(placed.cell, hit.cell, "seed {seed}");
+            assert_eq!(
+                placed.bbox.union(&hit.shape.bbox),
+                placed.bbox,
+                "seed {seed}: a shape sticks out of its cell"
+            );
+        }
+
+        let collect = |region| {
+            let mut out: Vec<(String, Rect)> = Vec::new();
+            assert!(index.each_placement(region, |p| {
+                assert_eq!(index.placed(&p.placement).unwrap().bbox, p.bbox);
+                out.push((index.instance_path(&p.placement), p.bbox));
+                ControlFlow::Continue(())
+            }));
+            out
+        };
+        let all = collect(None);
+        let mut rng = Rng(seed ^ 0x1234);
+        for _ in 0..50 {
+            let corner = rng.point(4000);
+            let region = Rect::new(corner, Point::new(corner.x + 300, corner.y + 300));
+            let mut want = all.clone();
+            want.retain(|(_, bbox)| bbox.intersects(&region));
+            assert_eq!(collect(Some(region)), want, "seed {seed}");
+        }
+        let stopped = !index.each_placement(None, |_| ControlFlow::Break(()));
+        assert_eq!(stopped, !all.is_empty());
+    }
+}
+
+/// A row of 200 copies of `cell`, 10 apart, placed in the top cell with the
+/// given size and angle.
+fn row_of(cell: Cell, magnification: f64, angle_degrees: f64) -> LayoutIndex {
+    let mut row = Cell::new("ROW");
+    row.elements.push(Element::Array(ArrayRef {
+        cell: cell.name.clone(),
+        origin: Point::new(0, 0),
+        transform: Transform::IDENTITY,
+        columns: 200,
+        rows: 1,
+        column_end: Point::new(2000, 0),
+        row_end: Point::new(0, 1000),
+    }));
+    let mut top = Cell::new("TOP");
+    top.elements.push(Element::Ref(Reference {
+        cell: "ROW".into(),
+        origin: Point::new(0, 0),
+        transform: Transform {
+            magnification,
+            angle_degrees,
+            ..Transform::IDENTITY
+        },
+    }));
+    let mut library = Library::new("rows", Units::default());
+    library.cells = vec![cell, row, top];
+    LayoutIndex::build(&library, "TOP").unwrap()
+}
+
+/// Checks that asking for a small region finds the same placements as
+/// looking at all of them.
+fn check_regions(index: &LayoutIndex) {
+    let collect = |region| {
+        let mut out = Vec::new();
+        index.each_placement(region, |p| {
+            out.push((index.instance_path(&p.placement), p.bbox));
+            ControlFlow::Continue(())
+        });
+        out
+    };
+    let all = collect(None);
+    let bounds = index.bounds().unwrap();
+    let (lo, hi) = (bounds.min(), bounds.max());
+    let mut found = 0;
+    for i in 0..=20 {
+        for j in 0..=20 {
+            let corner = Point::new(lo.x + (hi.x - lo.x) * i / 20, lo.y + (hi.y - lo.y) * j / 20);
+            let region = Rect::new(corner, Point::new(corner.x + 2, corner.y + 2));
+            let mut want = all.clone();
+            want.retain(|(_, bbox)| bbox.intersects(&region));
+            found += want.len();
+            assert_eq!(collect(Some(region)), want, "at {corner:?}");
+        }
+    }
+    assert!(found > 0);
+}
+
+#[test]
+fn placements_with_absolute_wire_widths_are_found_by_region() {
+    // A negative GDSII width does not scale, so in a shrunken row each wire
+    // is far wider than its cell's box suggests.
+    for magnification in [0.1, 1.0, 10.0] {
+        let mut wire = Cell::new("WIRE");
+        wire.elements.push(Element::Path(Path {
+            layer: LAYERS[0],
+            width: -100,
+            end: PathEnd::Flush,
+            points: vec![Point::new(0, 0), Point::new(0, 200)],
+        }));
+        check_regions(&row_of(wire, magnification, 0.0));
+    }
+}
+
+#[test]
+fn placements_in_tilted_arrays_are_found_by_region() {
+    // The upright box around a tilted square reaches beyond the square.
+    let mut square = Cell::new("SQUARE");
+    square
+        .elements
+        .push(Element::Box(construkt_gds::BoxElement {
+            layer: LAYERS[0],
+            rect: Rect::new(Point::new(0, 0), Point::new(1000, 1000)),
+        }));
+    check_regions(&row_of(square, 1.0, 45.0));
+}

@@ -55,9 +55,11 @@
 //! assert_eq!(found.hits[0].shape.bbox.min(), Point::new(5, 5));
 //! ```
 
+mod link;
 mod stack;
 mod trace;
 
+pub use link::Links;
 pub use stack::{Part, Stack, StackError};
 pub use trace::{
     trace, trace_labeled, trace_net, NetTrace, PinCheck, PinCount, ReachedPin, Start, Trace,

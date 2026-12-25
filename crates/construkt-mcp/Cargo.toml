@@ -18,6 +18,7 @@ construkt-graph = { path = "../construkt-graph" }
 construkt-index = { path = "../construkt-index" }
 construkt-netlist = { path = "../construkt-netlist" }
 construkt-oasis = { path = "../construkt-oasis" }
+construkt-search = { path = "../construkt-search" }
 construkt-xref = { path = "../construkt-xref" }
 construkt-text = { path = "../construkt-text", optional = true }
 rmcp = { version = "3.16", features = ["server", "transport-io", "macros"] }

@@ -61,6 +61,15 @@ pub(crate) enum ChildKind {
 }
 
 impl ChildKind {
+    /// The reach of the first copy of an array, in the parent. A single
+    /// placement needs none, as there are no copies to pick from.
+    pub(crate) fn first_reach(&self) -> [f64; 4] {
+        match self {
+            Self::Single(_) => [0.0; 4],
+            Self::Array { first, .. } => *first,
+        }
+    }
+
     /// The map from the child into the parent for one array position.
     /// Computed exactly as a flat walk would, so placed shapes match it
     /// to the last unit.
@@ -352,7 +361,7 @@ impl<'a> Builder<'a> {
 /// widest absolute width plus one child unit covers both. It also covers
 /// the rounding of a tilted wire's corners. For a straight placement at
 /// magnification 1 the mapped box is already exact.
-fn placed_bbox(b: [f64; 4], data: &CellData, placement: &Affine) -> [f64; 4] {
+pub(crate) fn placed_bbox(b: [f64; 4], data: &CellData, placement: &Affine) -> [f64; 4] {
     let scale = placement.scale();
     #[allow(clippy::float_cmp)]
     if scale == 1.0 && placement.is_manhattan() {

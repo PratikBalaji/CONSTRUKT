@@ -71,6 +71,16 @@ STACK="$REPO/crates/construkt-xref/stacks/sky130.txt"
 "$REPO/target/release/examples/trace_all" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" > "$WORK/traced.jsonl"
 "$PY" xref/trace.py "$STACK" "$GDS/user_proj_example.gds" "$WORK/traced.jsonl"
 
+echo "== Instance matching and combined search vs the placement file"
+DEF="$WORK/caravel_gds/user_proj_example.def"
+[ -f "$DEF" ] || curl -sfL -o "$DEF" \
+  "https://raw.githubusercontent.com/efabless/caravel_user_project/$CARAVEL_REV/def/user_proj_example.def"
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-xref --example link_all
+cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-search --example batch_search
+"$REPO/target/release/examples/link_all" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" > "$WORK/links.tsv"
+"$PY" xref/links.py "$GDS/user_proj_example.gds" "$DEF" "$WORK/links.tsv"
+"$PY" search/check.py "$REPO" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" "$DEF"
+
 echo "== Look-alike search: does each cell find its other drive strengths?"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
 FAM="$REPO/target/release/examples/families"

@@ -189,6 +189,8 @@ impl<'a> Tracer<'a, '_> {
         let shapes: Vec<Hit<'a>> = under
             .into_iter()
             .filter(|hit| !matches!(hit.shape.geometry, Geometry::Label { .. }))
+            // The query is generous around slanted wires.
+            .filter(|hit| Outline::of(&hit.shape).contains_point(start.point))
             .collect();
         let Some(first) = shapes.first() else {
             self.out.bare_starts += 1;
@@ -266,7 +268,7 @@ fn key(hit: &Hit<'_>) -> (PlacementId, usize) {
     (hit.placement.clone(), hit.shape.element)
 }
 
-fn label_text<'h>(hit: &'h Hit<'_>) -> Option<&'h str> {
+pub(crate) fn label_text<'h>(hit: &'h Hit<'_>) -> Option<&'h str> {
     match &hit.shape.geometry {
         Geometry::Label { text, .. } => Some(text),
         _ => None,

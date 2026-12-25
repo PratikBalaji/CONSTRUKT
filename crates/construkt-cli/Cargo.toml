@@ -24,6 +24,7 @@ construkt-mcp = { version = "0.0.1", path = "../construkt-mcp" }
 construkt-embed = { path = "../construkt-embed" }
 construkt-netlist = { path = "../construkt-netlist" }
 construkt-oasis = { path = "../construkt-oasis" }
+construkt-search = { path = "../construkt-search" }
 construkt-xref = { path = "../construkt-xref" }
 construkt-text = { path = "../construkt-text", optional = true }
 serde_json = "1"

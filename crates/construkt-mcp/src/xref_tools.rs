@@ -199,7 +199,7 @@ pub struct PinCountRow {
 
 impl Server {
     /// The layer stack to use: the built-in one asked for, or the server's.
-    fn stack(&self, name: Option<&str>) -> Result<Stack, ErrorData> {
+    pub(crate) fn stack(&self, name: Option<&str>) -> Result<Stack, ErrorData> {
         let known = Stack::built_in_names().collect::<Vec<_>>().join(", ");
         match (name, &self.stack) {
             // Names only: an agent cannot make the server open a file.

@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use construkt_core::{Layer, Point, Rect};
-use construkt_gds::Units;
+use construkt_core::{Layer, Point};
 use construkt_graph::Connectivity;
 use construkt_index::{Geometry, LayoutIndex};
 use construkt_netlist::Format;
@@ -13,7 +12,7 @@ use construkt_xref::{
     trace, trace_labeled, trace_net, NetTrace, PinCount, Stack, Start, Trace, TraceLimits,
 };
 
-use crate::{load, parse_layer, single_top, to_db, to_user};
+use crate::{load, parse_layer, show_rect, single_top, to_db, to_user};
 
 /// What to trace.
 #[derive(clap::Args)]
@@ -251,15 +250,4 @@ fn more(out: &mut String, total: usize, limit: usize) {
     if total > limit {
         let _ = writeln!(out, "  ... {} more (raise --limit)", total - limit);
     }
-}
-
-fn show_rect(r: &Rect, units: Units) -> String {
-    let u = |v| to_user(v, units);
-    format!(
-        "({}, {})..({}, {})",
-        u(r.min().x),
-        u(r.min().y),
-        u(r.max().x),
-        u(r.max().y)
-    )
 }
