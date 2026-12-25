@@ -124,13 +124,13 @@ pub fn read_design<P: AsRef<Path>>(paths: &[P]) -> Result<Netlist> {
         .collect();
     let has_verilog = formats.contains(&Some(Format::Verilog));
     let mut design = Netlist::default();
-    for (path, format) in paths.iter().zip(formats) {
+    for ((path, format), name) in paths.iter().zip(formats).zip(short_names(paths)) {
         let path = path.as_ref();
         let mut part = read_file(path).map_err(|e| Error::InFile {
             path: path.to_path_buf(),
             source: Box::new(e),
         })?;
-        part.files = vec![path.to_string_lossy().into_owned()];
+        part.files = vec![name];
         for module in &mut part.modules {
             module.file = Some(0);
         }
@@ -141,4 +141,35 @@ pub fn read_design<P: AsRef<Path>>(paths: &[P]) -> Result<Netlist> {
         }
     }
     Ok(design)
+}
+
+/// Each file's name, with as many of its folders as it takes to tell it
+/// from the others: `a/top.v` and `b/top.v`, but only `cells.cdl`.
+fn short_names<P: AsRef<Path>>(paths: &[P]) -> Vec<String> {
+    let parts: Vec<Vec<_>> = paths
+        .iter()
+        .map(|p| p.as_ref().components().rev().collect())
+        .collect();
+    let ending = |i: usize, n: usize| &parts[i][..n.min(parts[i].len())];
+    (0..parts.len())
+        .map(|i| {
+            let clear =
+                |n: &usize| (0..parts.len()).all(|j| j == i || ending(j, *n) != ending(i, *n));
+            let n = (1..=parts[i].len()).find(clear).unwrap_or(1);
+            let name: std::path::PathBuf = ending(i, n).iter().rev().collect();
+            name.to_string_lossy().into_owned()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_names;
+
+    #[test]
+    fn file_names_are_as_short_as_is_clear() {
+        let names = short_names(&["/x/a/top.v", "/x/b/top.v", "/x/a/cells.cdl", "top.v"]);
+        assert_eq!(names, ["a/top.v", "b/top.v", "cells.cdl", "top.v"]);
+        assert_eq!(short_names(&["/x/top.v", "/x/top.v"]), ["top.v", "top.v"]);
+    }
 }

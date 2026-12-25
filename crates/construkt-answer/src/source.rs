@@ -18,7 +18,8 @@ use construkt_gds::Units;
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Source {
-    /// The file's name, without folders.
+    /// The file's name. Folders are only included where two netlist files
+    /// have the same name.
     pub file: String,
     /// 1-based line, in a netlist.
     pub line: Option<u32>,

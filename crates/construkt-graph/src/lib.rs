@@ -92,7 +92,7 @@ pub(crate) struct Written {
 /// Where something is written in a netlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceLine<'a> {
-    /// The file, as it was given to the reader.
+    /// The file, as in [`Netlist::files`].
     pub file: &'a str,
     /// 1-based line.
     pub line: u32,

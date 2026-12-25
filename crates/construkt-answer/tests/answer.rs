@@ -356,3 +356,18 @@ fn works_with_less_and_says_what_is_missing() {
         assert!(error.to_string().contains("\"nope\""), "{error}");
     }
 }
+
+#[test]
+fn too_many_labels_are_not_called_complete() {
+    let mut library = library(true);
+    let chip = &mut library.cells[1];
+    chip.elements.extend((0..1000).map(|_| label("in", 5)));
+    let index = LayoutIndex::build(&library, "chip").unwrap();
+    let design = Design {
+        layout: Some(("chip.gds", &index)),
+        ..Design::default()
+    };
+    let ask = |name: &str| answer(&design, &Question::Net(name.into()), 5).unwrap();
+    assert_eq!((ask("in").total, ask("in").complete), (1000, false));
+    assert!(ask("out").complete);
+}

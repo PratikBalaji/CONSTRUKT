@@ -181,12 +181,16 @@ impl<'a> Asked<'a> {
     /// A net in a layout without a netlist: only its labels name it.
     fn labeled_net(&mut self, name: &str) -> Result<(), AskError> {
         let layout = self.design.layout.ok_or(AskError::Missing(NEEDS_NETLIST))?;
-        let labels: Vec<Hit<'_>> = layout
+        let mut labels: Vec<Hit<'_>> = layout
             .1
             .top_labels()
             .filter(|hit| label_text(hit) == Some(name))
-            .take(MAX_LABELS)
+            .take(MAX_LABELS + 1)
             .collect();
+        if labels.len() > MAX_LABELS {
+            labels.truncate(MAX_LABELS);
+            self.out.complete = false;
+        }
         if labels.is_empty() {
             return Err(unknown("net label in the layout's top cell", name));
         }
@@ -674,8 +678,9 @@ fn label_text<'h>(hit: &'h Hit<'_>) -> Option<&'h str> {
 fn line(written: Option<SourceLine<'_>>) -> Source {
     match written {
         Some(at) => Source {
+            file: at.file.to_owned(),
             line: Some(at.line),
-            ..Source::file(at.file)
+            ..Source::default()
         },
         None => Source::file("netlist"),
     }

@@ -11,8 +11,9 @@ pub struct Netlist {
     /// Net names that mean the same wire everywhere in the design, such as
     /// SPICE ground `0` and nets named by `.global`.
     pub globals: Vec<String>,
-    /// The files the definitions came from, as given to
-    /// [`read_design`](crate::read_design). Empty for parsed text.
+    /// The files the definitions came from: their names, with as many
+    /// folders as it takes to tell them apart. Filled in by
+    /// [`read_design`](crate::read_design), and empty for parsed text.
     pub files: Vec<String>,
 }
 
