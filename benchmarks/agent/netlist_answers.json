@@ -1,0 +1,119 @@
+[
+ {
+  "id": 1,
+  "answer": 487167,
+  "kind": "int"
+ },
+ {
+  "id": 2,
+  "answer": 13,
+  "kind": "int"
+ },
+ {
+  "id": 3,
+  "answer": 33,
+  "kind": "int"
+ },
+ {
+  "id": 4,
+  "answer": "load_slew137",
+  "kind": "str"
+ },
+ {
+  "id": 5,
+  "answer": 15,
+  "kind": "int"
+ },
+ {
+  "id": 6,
+  "answer": [
+   "_249_",
+   "_250_",
+   "_274_",
+   "hold214",
+   "output80"
+  ],
+  "kind": "set"
+ },
+ {
+  "id": 7,
+  "answer": "sky130_fd_sc_hd__buf_12",
+  "kind": "str"
+ },
+ {
+  "id": 8,
+  "answer": [
+   "input45"
+  ],
+  "kind": "set"
+ },
+ {
+  "id": 9,
+  "answer": "hold33",
+  "kind": "str"
+ },
+ {
+  "id": 10,
+  "answer": 9,
+  "kind": "int"
+ },
+ {
+  "id": 11,
+  "answer": "hold134",
+  "kind": "str"
+ },
+ {
+  "id": 12,
+  "answer": 5,
+  "kind": "int"
+ },
+ {
+  "id": 13,
+  "answer": 36,
+  "kind": "int"
+ },
+ {
+  "id": 14,
+  "answer": [
+   "li1",
+   "met1",
+   "met2"
+  ],
+  "kind": "set"
+ },
+ {
+  "id": 15,
+  "answer": "net345",
+  "kind": "str"
+ },
+ {
+  "id": 16,
+  "answer": "hold90",
+  "kind": "str"
+ },
+ {
+  "id": 17,
+  "answer": [
+   "_158_",
+   "_159_",
+   "_171_",
+   "_173_",
+   "_216_",
+   "_218_"
+  ],
+  "kind": "set"
+ },
+ {
+  "id": 18,
+  "answer": [
+   289.15,
+   10.64
+  ],
+  "kind": "pair"
+ },
+ {
+  "id": 19,
+  "answer": 0,
+  "kind": "int"
+ }
+]

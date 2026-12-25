@@ -1,0 +1,204 @@
+[
+ {
+  "id": 1,
+  "answer": 487167,
+  "tool_calls": [
+   "netlist_summary"
+  ],
+  "reasoning": "Summary reports the total instance count.",
+  "cite": null
+ },
+ {
+  "id": 2,
+  "answer": 13,
+  "tool_calls": [
+   "netlist_summary",
+   "find_instances"
+  ],
+  "reasoning": "Both the cell usage and the search total are 13.",
+  "cite": null
+ },
+ {
+  "id": 3,
+  "answer": 33,
+  "tool_calls": [
+   "find_instances"
+  ],
+  "reasoning": "17 dfxtp_4, 13 dfxtp_1 and 3 dfxtp_2.",
+  "cite": null
+ },
+ {
+  "id": 4,
+  "answer": "load_slew137",
+  "tool_calls": [
+   "describe_net"
+  ],
+  "reasoning": "It is the only driver, pin X.",
+  "cite": null
+ },
+ {
+  "id": 5,
+  "answer": 15,
+  "tool_calls": [
+   "describe_net"
+  ],
+  "reasoning": "pin_count of net79 is 15.",
+  "cite": null
+ },
+ {
+  "id": 6,
+  "answer": [
+   "_249_",
+   "_250_",
+   "_274_",
+   "hold214",
+   "output80"
+  ],
+  "tool_calls": [
+   "describe_instance",
+   "describe_net"
+  ],
+  "reasoning": "_291_ drives net80; these are its non-diode inputs.",
+  "cite": null
+ },
+ {
+  "id": 7,
+  "answer": "sky130_fd_sc_hd__buf_12",
+  "tool_calls": [
+   "describe_net"
+  ],
+  "reasoning": "output112 drives the port.",
+  "cite": null
+ },
+ {
+  "id": 8,
+  "answer": [
+   "input45"
+  ],
+  "tool_calls": [
+   "describe_net"
+  ],
+  "reasoning": "The only pin on the net is input45.A.",
+  "cite": null
+ },
+ {
+  "id": 9,
+  "answer": "hold33",
+  "tool_calls": [
+   "describe_instance",
+   "describe_net"
+  ],
+  "reasoning": "D is on net308, driven by hold33.X.",
+  "cite": null
+ },
+ {
+  "id": 10,
+  "answer": 9,
+  "tool_calls": [
+   "describe_instance",
+   "describe_net"
+  ],
+  "reasoning": "clknet_2_3_0_counter.clk has nine dfxtp CLK pins.",
+  "cite": null
+ },
+ {
+  "id": 11,
+  "answer": "hold134",
+  "tool_calls": [
+   "describe_net",
+   "describe_instance",
+   "describe_net"
+  ],
+  "reasoning": "hold4 drives net279; its input net409 is driven by hold134.",
+  "cite": null
+ },
+ {
+  "id": 12,
+  "answer": 5,
+  "tool_calls": [
+   "trace_connection"
+  ],
+  "reasoning": "Shortest path passes net413, _052_, net144, net65 and net126.",
+  "cite": null
+ },
+ {
+  "id": 13,
+  "answer": 36,
+  "tool_calls": [
+   "find_nets"
+  ],
+  "reasoning": "Over all 1046 nets the largest non-power pin count is 36 (net37, net39, net40).",
+  "cite": null
+ },
+ {
+  "id": 14,
+  "answer": [
+   "li1",
+   "met1",
+   "met2"
+  ],
+  "tool_calls": [
+   "trace_metal"
+  ],
+  "reasoning": "per_layer lists li1, mcon, met1, via and met2.",
+  "cite": null
+ },
+ {
+  "id": 15,
+  "answer": "net345",
+  "tool_calls": [
+   "gather_facts"
+  ],
+  "reasoning": "The met2 polygon at the point belongs to net345.",
+  "cite": "user_proj_example.gds, cell user_proj_example, at user_proj_example, layer 69/20, (1211.34, 4.07)..(1211.48, 17.35), net net345"
+ },
+ {
+  "id": 16,
+  "answer": "hold90",
+  "tool_calls": [
+   "gather_facts"
+  ],
+  "reasoning": "The placed cell there maps to hold90.",
+  "cite": "user_proj_example.gds, instance hold90, cell sky130_fd_sc_hd__dlygate4sd3_1, at user_proj_example/sky130_fd_sc_hd__dlygate4sd3_1#e4125, (230.27, 21.52)..(234.33, 24.72)"
+ },
+ {
+  "id": 17,
+  "answer": [
+   "_158_",
+   "_159_",
+   "_218_",
+   "_216_",
+   "_173_",
+   "_171_"
+  ],
+  "tool_calls": [
+   "search_design"
+  ],
+  "reasoning": "Non-diode cells on _052_ whose right edge is below 1269.8.",
+  "cite": null
+ },
+ {
+  "id": 18,
+  "answer": [
+   289.15,
+   10.64
+  ],
+  "tool_calls": [
+   "describe_instance",
+   "describe_net",
+   "gather_facts"
+  ],
+  "reasoning": "hold84 drives _297_, whose box starts there.",
+  "cite": "user_proj_example.gds, instance _297_, cell sky130_fd_sc_hd__dfxtp_1, at user_proj_example/sky130_fd_sc_hd__dfxtp_1#e325, (289.15, 10.64)..(296.89, 13.84)"
+ },
+ {
+  "id": 19,
+  "answer": 0,
+  "tool_calls": [
+   "describe_instance",
+   "find_instances"
+  ],
+  "reasoning": "No instance _477_ exists; matches are only filler cells.",
+  "cite": null
+ }
+]

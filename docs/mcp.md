@@ -73,10 +73,10 @@ The agent picks the right tools itself and cites instance paths such as `TOP/INV
 | `describe_cell` | `layout`, `cell` | Shapes per layer, labels, child cells (with copy counts), parent cells |
 | `query_region` | `layout`, `x0`, `y0`, `x1`, `y1` (user units), optional `layers` (`["68/20"]`), `limit` | Shapes touching the region, with exact geometry, cell and instance path |
 | `find_labels` | `layout`, `text`, optional `exact`, `limit` | Labels containing the text, with position and instance path |
-| `netlist_summary` | none | Top module, number of cells and nets, top-level pins, most used cells, skipped constructs |
+| `netlist_summary` | none | Top module, number of cells and nets, the first 50 top-level pins and how many there are, most used cells, skipped constructs |
 | `describe_net` | `net` (name or alias), optional `limit` | All names of the net, whether it's a top-level pin, its drivers, and every cell pin on it |
 | `describe_instance` | `instance` (path such as `u_core/_123_`) | Cell type and, for each pin, its direction, net and that net's pin count |
-| `find_nets` | `pattern`, optional `limit` | Nets whose name or alias contains the text |
+| `find_nets` | `pattern`, optional `most_pins_first`, `limit` | Nets whose name or alias contains the text, with their pin counts |
 | `find_instances` | `pattern`, optional `limit` | Instances whose path or cell type contains the text |
 | `trace_connection` | `from`, `to`, optional `max_fanout` (default 50) | The shortest chain of nets and cells linking two instances, skipping nets busier than `max_fanout` |
 | `compare_layout_netlist` | `layout`, optional `limit` | For every cell type, instances in the netlist vs. copies in the layout (disagreements first), and how many top-cell labels name nets |

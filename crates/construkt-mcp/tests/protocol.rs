@@ -238,6 +238,17 @@ async fn answers_netlist_questions() {
         .await
         .unwrap();
     assert_eq!(nets["total"], 2);
+    let busiest = call(
+        &client,
+        "find_nets",
+        json!({"pattern": "", "most_pins_first": true}),
+    )
+    .await
+    .unwrap();
+    let pins = busiest["nets"].as_array().unwrap().iter();
+    let pins: Vec<u64> = pins.map(|n| n["pins"].as_u64().unwrap()).collect();
+    assert!(pins.is_sorted_by(|a, b| a >= b), "{pins:?}");
+    assert!(pins[0] > *pins.last().unwrap());
     let flops = call(&client, "find_instances", json!({"pattern": "dfrtp"}))
         .await
         .unwrap();

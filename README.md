@@ -66,7 +66,7 @@ Tested on real open-source silicon: all 437 SkyWater SKY130 standard cells place
 | | Result |
 | --- | --- |
 | Region queries vs. an independent oracle (gdstk + shapely) | **12,000 / 12,000 exact matches**, 100% precision and recall |
-| AI agent answering engineering questions via MCP only | **13 / 13 correct** (Claude Sonnet) |
+| AI agent answering engineering questions via MCP only | layout: **13 / 13 correct**; wiring of a real chip: **19 / 19 correct** (Claude Sonnet) |
 | 808 M-shape test chip (8.4 × 16.9 mm) | indexed in **23 ms** with **85 MB** of memory, **12 µs** median query |
 | OASIS reader vs. gdstk, on files from three different writers | **2,000 / 2,000 exact** on each, compressed and uncompressed |
 | Real SKY130 chip netlist (487k cells, 1.8 M pins) vs. SpyDrNet | **760 / 760 nets identical**, loaded in 1.7 s (SpyDrNet: 70 s) |
@@ -125,7 +125,7 @@ cargo run -p construkt-cli -- similar crates/construkt-mcp/tests/fixtures/counte
 5. ~~Embedding pipeline and hybrid retrieval (vector + spatial + graph): built-in fingerprints, an optional local text model ([search by meaning](docs/text-model.md)), and one search that combines all three~~ ✅
 6. ~~LLM-facing query API that cites source coordinates: ask one question, get facts that each name their file, line or place, layer, coordinates and net~~ ✅
 7. ~~MCP server so AI agents can query CONSTRUKT directly~~ ✅
-8. ~~Public benchmark on open designs (SKY130)~~ ✅ layout and netlist; agent netlist questions to follow
+8. ~~Public benchmark on open designs (SKY130): layout, netlist, and AI agents answering questions about both~~ ✅
 9. ~~OASIS reader~~ ✅
 
 ## License

@@ -290,6 +290,7 @@ We check CONSTRUKT against other tools instead of trusting it. The [benchmarks](
 
 1. **A second opinion on every answer.** We asked 12,000 random "what's here?" questions and had a separate, well-known layout tool answer each one too. The two agreed on every single answer.
 2. **A real AI, tested like a new hire.** An AI assistant that had never seen the design answered 13 engineering questions using only CONSTRUKT's plug-in, and got all 13 right. Its first attempt missed one because our tool's wording was ambiguous, so we fixed the tool rather than the test.
+   We then gave an AI assistant 19 questions about the wiring of a real chip, such as "which part drives this wire?" and "where is the part that this one feeds?". It got all 19 right on the first try.
 3. **Speed on something big.** A design with 808 million shapes is ready to search in about 20 thousandths of a second, and each question takes about 12 millionths of a second.
 4. **A second opinion on the wiring.** We loaded a real SKY130 chip netlist (about 487,000 cells and 1.8 million pins) into CONSTRUKT and into SpyDrNet, a separate netlist library. For every pin we asked "which other pins share its wire?" The two agreed on all 760 connected wires. CONSTRUKT took 2 seconds and SpyDrNet took 70.
 5. **Does "similar" mean similar?** In a cell library, every gate comes in several sizes. We asked CONSTRUKT for each cell's closest look-alike, without letting it see the names, and checked whether it picked the same gate in another size. It did up to 86% of the time, and the right answer was in its top five up to 94% of the time.
@@ -319,4 +320,4 @@ Chip files are huge and the queries need to be fast. Rust gives us C-like speed 
 
 ## Where we are today
 
-All eight steps work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. Next up is testing how well an AI agent answers wiring questions with these tools. See the [roadmap in the main README](../README.md#roadmap).
+All eight steps work today, and so does the plug-in that lets AI agents use them. An optional local text model for searching by meaning also works. See the [roadmap in the main README](../README.md#roadmap).

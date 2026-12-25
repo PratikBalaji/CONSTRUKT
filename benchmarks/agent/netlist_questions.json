@@ -1,0 +1,82 @@
+{
+ "layout_name": "user_proj_example",
+ "note": "Coordinates are in micrometers. Net and instance names are those of the netlist.",
+ "questions": [
+  {
+   "id": 1,
+   "question": "How many cell instances does the netlist contain in total?"
+  },
+  {
+   "id": 2,
+   "question": "How many instances of the cell sky130_fd_sc_hd__and2_1 are in the netlist?"
+  },
+  {
+   "id": 3,
+   "question": "How many flip-flops are in the design? They are the cells of the dfxtp family, in any drive strength."
+  },
+  {
+   "id": 4,
+   "question": "Which instance drives net net137?"
+  },
+  {
+   "id": 5,
+   "question": "How many cell pins are on net net79, counting the driving pin and any antenna diodes?"
+  },
+  {
+   "id": 6,
+   "question": "Which instances have an input pin on the net that instance _291_ drives? Leave out antenna diodes (cells of the diode family)."
+  },
+  {
+   "id": 7,
+   "question": "What type of cell drives the chip's output pin wbs_dat_o[13]? Give the full cell name."
+  },
+  {
+   "id": 8,
+   "question": "Which instances does the chip's input pin wbs_dat_i[15] connect to directly? Leave out antenna diodes (cells of the diode family)."
+  },
+  {
+   "id": 9,
+   "question": "Which instance drives the D input of flip-flop _278_?"
+  },
+  {
+   "id": 10,
+   "question": "How many flip-flops (dfxtp family), _281_ included, get their clock from the same net as flip-flop _281_?"
+  },
+  {
+   "id": 11,
+   "question": "The instance that drives net net279 has a single signal input. Which instance drives that input?"
+  },
+  {
+   "id": 12,
+   "question": "What is the smallest number of nets you have to pass through to get from instance hold138 to instance output65? Do not go through nets with more than 50 cell pins."
+  },
+  {
+   "id": 13,
+   "question": "Apart from the power nets vccd1 and vssd1, how many cell pins does the net with the most cell pins have?"
+  },
+  {
+   "id": 14,
+   "question": "Which metal layers does net net169 run on? List their names, out of li1, met1, met2, met3, met4 and met5."
+  },
+  {
+   "id": 15,
+   "question": "Which net is the met2 metal (layer 69/20) at the point (1211.41, 10.71) micrometers part of?"
+  },
+  {
+   "id": 16,
+   "question": "Which netlist instance is the cell placed at the point (232.3, 23.12) micrometers?"
+  },
+  {
+   "id": 17,
+   "question": "Which instances with a pin on net _052_ lie completely to the left of x = 1269.8 micrometers? Leave out antenna diodes (cells of the diode family)."
+  },
+  {
+   "id": 18,
+   "question": "Instance hold84 drives exactly one other cell (not counting antenna diodes). Where is that cell in the layout? Give the x and y of the lower left corner of the box around all its shapes, in micrometers."
+  },
+  {
+   "id": 19,
+   "question": "How many pins does instance _477_ have? If there is no such instance, answer 0."
+  }
+ ]
+}
