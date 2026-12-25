@@ -16,6 +16,8 @@ use crate::Design;
 pub(crate) const DEFAULT_MAX_FANOUT: usize = 50;
 /// How many of the most used cells `netlist_summary` lists.
 const TOP_CELLS: usize = 30;
+/// How many of the top module's pins `netlist_summary` lists.
+const TOP_PORTS: usize = 50;
 /// How many reader warnings `netlist_summary` quotes.
 const WARNING_EXAMPLES: usize = 10;
 
@@ -36,10 +38,24 @@ pub struct InstanceParams {
     pub instance: String,
 }
 
-/// Parameters for `find_nets` and `find_instances`.
+/// Parameters for `find_nets`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FindNetsParams {
+    /// Text to look for in the names and aliases (case-insensitive). Leave
+    /// it empty for all nets.
+    pub pattern: String,
+    /// List the nets with the most pins first, instead of in netlist order.
+    #[serde(default)]
+    pub most_pins_first: bool,
+    /// Maximum number of results (default 100, at most 1000).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Parameters for `find_instances`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FindParams {
-    /// Text to look for (case-insensitive). For instances it matches the path or the cell name.
+    /// Text to look for (case-insensitive) in the path or the cell name.
     pub pattern: String,
     /// Maximum number of results (default 100, at most 1000).
     #[serde(default)]
@@ -70,7 +86,8 @@ pub struct NetlistSummary {
     pub instances: usize,
     /// Nets after joining names across the hierarchy.
     pub nets: usize,
-    /// Pins of the top module (capped at 1000).
+    /// Pins of the top module (the first 50; `describe_net` tells whether
+    /// any other net is one).
     pub ports: Vec<PortInfo>,
     /// Total number of top module pin bits.
     pub total_ports: usize,
@@ -260,7 +277,7 @@ impl Server {
             ports: g
                 .ports()
                 .iter()
-                .take(MAX_RESULTS)
+                .take(TOP_PORTS)
                 .map(|p| PortInfo {
                     name: p.name.clone(),
                     direction: p.direction.as_str().to_owned(),
@@ -361,16 +378,16 @@ impl Server {
     ///
     /// Returns an invalid-parameters error if no netlist is loaded.
     #[tool(
-        description = "Find nets whose name or alias contains the given text (case-insensitive).",
+        description = "Find nets whose name or alias contains the given text (case-insensitive), with their pin counts. Set most_pins_first to find the busiest nets.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub fn find_nets(
         &self,
-        Parameters(p): Parameters<FindParams>,
+        Parameters(p): Parameters<FindNetsParams>,
     ) -> Result<Json<NetMatches>, ErrorData> {
         let g = &self.design()?.graph;
         let needle = p.pattern.to_lowercase();
-        let matches: Vec<_> = g
+        let mut matches: Vec<_> = g
             .nets()
             .iter()
             .filter(|n| {
@@ -379,6 +396,9 @@ impl Server {
                     .any(|name| name.to_lowercase().contains(&needle))
             })
             .collect();
+        if p.most_pins_first {
+            matches.sort_by_key(|n| std::cmp::Reverse(n.pins.len()));
+        }
         Ok(Json(NetMatches {
             total: matches.len(),
             nets: matches

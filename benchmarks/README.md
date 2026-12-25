@@ -59,6 +59,22 @@ This is the end-to-end test. Can an AI agent that knows nothing about the design
 
 Both runs taught us something about tool design. Besides the count fix, the agent had to subtract look-alike labels (`VPWRIN`, `LOWLVPWR`) to count labels exactly equal to `VPWR`, so `find_labels` gained an `exact` option.
 
+### Wiring questions on a real chip
+
+The same test, now with layout, netlist and layer stack loaded together, on the Caravel example project (487,167 cell instances).
+
+- **Questions:** 19 questions in [`agent/netlist_questions.json`](agent/netlist_questions.json): counting cells and pins, finding what drives or reads a net, going two steps back, the shortest path between two cells, and five that need both files, such as "which net is the metal at this point part of?" and "where is the cell that `hold84` drives?". One asks about an instance that does not exist.
+- **Answer key:** [`agent/netlist_answers.json`](agent/netlist_answers.json) was computed by [`agent_netlist_questions.py`](agent_netlist_questions.py) without CONSTRUKT: from the netlist read as plain text, the pin directions in SKY130's own Verilog models, the DEF file from section 10, and KLayout.
+- **Agent:** a Claude Sonnet sub-agent with the same rules as above. A log of its tool calls was kept.
+
+| Run | Score | Notes |
+| --- | --- | --- |
+| 1 | **19 / 19** | 36 MCP tool calls. Answers: [`agent/netlist_agent_answers.json`](agent/netlist_agent_answers.json). |
+
+The agent also told us what slowed it down, and we fixed two of those things after the run. `netlist_summary` listed up to 1,000 chip pins and buried the counts, so it now lists 50. Finding the net with the most pins took eight searches, so `find_nets` can now sort by pin count.
+
+**Honest limits:** this is one run of one model on 19 questions. The agent was told not to open the design files. The call log fits its answers, but nothing technically stopped it.
+
 ## 4. Netlist connectivity against an independent library
 
 The design is the gate-level netlist of Caravel's example user project: a wrapper module plus the placed-and-routed `user_proj_example` block, with **487,167** cell instances (most are fill, tap and decap cells) and **1,812,541** pins. Loading it exercises hierarchy, buses, escaped names and power nets.
@@ -213,6 +229,6 @@ export CONSTRUKT_TEXT_MODEL=/path/to/all-MiniLM-L6-v2 ORT_DYLIB_PATH=/path/to/li
 ./benchmarks/run.sh            # layout accuracy + speed (GDSII and OASIS), netlist accuracy, net tracing, combined search, cited sources, look-alike search (needs Rust, Python 3, git)
 ```
 
-The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`.
+The agent benchmark needs an MCP-capable agent. Give it `agent/questions.json` and the `mcp_call.py` helper (or connect `construkt mcp target/bench/sky130_rows.gds` to your agent directly), then grade with `python agent/grade.py agent/answers.json <its answers> agent/questions.json`. For the wiring questions, use `agent/netlist_questions.json` and `agent/netlist_answers.json`, and serve `user_proj_example.gds`, `user_proj_example.v` and `cells.cdl` with `--stack sky130`. `run.sh` downloads the first two and writes `cells.cdl`, and also computes the answer key again to compare it with the one here.
 
 SKY130 cell layouts are © SkyWater Technology Foundry and Google, used under the Apache-2.0 license. The Caravel user project netlist and layout are © Efabless Corporation, Apache-2.0. Both are downloaded at pinned revisions and not stored in this repository.

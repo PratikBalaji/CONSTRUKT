@@ -85,6 +85,11 @@ echo "== Every cited source, looked up with other tools"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-answer --example batch_ask
 "$PY" answer/citations.py "$REPO" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" "$DEF"
 
+echo "== Answer key for the agent's wiring questions, computed again"
+mkdir -p "$WORK/agent"
+"$PY" agent_netlist_questions.py "$WORK/sky130_fd_sc_hd" "$STACK" "$GDS/user_proj_example.gds" "$GL/user_proj_example.v" "$DEF" "$WORK/agent"
+diff "$WORK/agent/netlist_answers.json" agent/netlist_answers.json && echo "same answers"
+
 echo "== Look-alike search: does each cell find its other drive strengths?"
 cargo build -q --release --manifest-path "$REPO/Cargo.toml" -p construkt-embed --example families
 FAM="$REPO/target/release/examples/families"
